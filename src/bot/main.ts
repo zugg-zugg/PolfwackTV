@@ -27,9 +27,10 @@ process.on("unhandledRejection", die);
 
 const token = env("BOT_TOKEN");
 const guildId = snowflake("GUILD_ID");
+const store = new Store(databaseFile());
 const deps: BotDeps = {
-  store: new Store(databaseFile()),
-  library: new Library(mediaDir()),
+  store,
+  library: new Library(mediaDir(), () => store.libraryRoots()),
   settings: loadSettings(),
   log,
   voiceChannelId: snowflake("VOICE_CHANNEL_ID"),
@@ -37,7 +38,10 @@ const deps: BotDeps = {
 };
 
 const scan = () =>
-  deps.library.scan().catch((error) => log.error({ err: error }, "could not read the media folder"));
+  deps.library
+    .scan()
+    .then((files) => store.refreshFolderPlaylists(files))
+    .catch((error) => log.error({ err: error }, "could not read the media folder"));
 void scan().then(() => log.info({ videos: deps.library.files.length }, "library scanned"));
 setInterval(scan, RESCAN_MS);
 

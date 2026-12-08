@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseSettings } from "../src/core/config.ts";
-import { fileId, Library } from "../src/core/library.ts";
+import { fileId, inFolder, Library } from "../src/core/library.ts";
 import { mediaFolder, tempDir } from "./helpers.ts";
 
 test("finds videos in subfolders, in natural order", async (t) => {
@@ -30,4 +30,25 @@ test("config: defaults apply and mistakes are rejected", () => {
   assert.equal(parseSettings('{"video":{"fps":60}}').video.width, 1280);
   assert.throws(() => parseSettings('{"voteSkipRatio":5}'));
   assert.throws(() => parseSettings('{"voteSkipRation":0.5}'), "misspelled setting");
+});
+
+test("scans only the chosen folders, and skips one that can't be read", async (t) => {
+  const root = mediaFolder(t, "Movies/Heat.mkv", "TV/Show/E1.mkv", "TV/Show/E2.mkv", "Other/x.mkv");
+  let roots = ["TV", "Movies"];
+  const lib = new Library(root, () => roots);
+  assert.deepEqual(await lib.scan(), ["Movies/Heat.mkv", "TV/Show/E1.mkv", "TV/Show/E2.mkv"]);
+  roots = ["TV/Show", "Gone"];
+  assert.deepEqual(await lib.scan(), ["TV/Show/E1.mkv", "TV/Show/E2.mkv"]);
+  assert.deepEqual(lib.unreadable, ["Gone"]);
+  roots = ["Gone"];
+  await assert.rejects(lib.scan(), /none of the library folders/);
+  assert.equal(lib.files.length, 2, "a failed scan keeps the last good list");
+  roots = [];
+  assert.equal((await lib.scan()).length, 4, "no folders chosen: everything");
+});
+
+test("finds a folder's videos at any depth, and nothing from a folder with a similar name", () => {
+  const files = ["TV/Show/E1.mkv", "TV/Show/S2/E1.mkv", "TV/Show 2/E1.mkv"];
+  assert.deepEqual(inFolder(files, "TV/Show"), ["TV/Show/E1.mkv", "TV/Show/S2/E1.mkv"]);
+  assert.deepEqual(inFolder(files, "TV/Show/"), ["TV/Show/E1.mkv", "TV/Show/S2/E1.mkv"]);
 });

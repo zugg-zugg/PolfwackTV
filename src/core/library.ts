@@ -13,13 +13,26 @@ export const title = (path: string) => basename(path, extname(path));
 export const fileId = (path: string) =>
   `id:${createHash("sha256").update(path).digest("hex").slice(0, 16)}`;
 
+/** The videos inside a folder of the library, at any depth, in library order. */
+export function inFolder(files: readonly string[], folder: string): string[] {
+  const prefix = `${folder.replace(/\/+$/, "")}/`;
+  return files.filter((f) => f.startsWith(prefix));
+}
+
+const byName = (a: string, b: string) => a.localeCompare(b, "en", { numeric: true });
+
 /** All paths are relative to the media folder and use forward slashes. */
 export class Library {
   readonly root: string;
+  readonly #roots: () => readonly string[];
   files: string[] = [];
+  /** Chosen folders that could not be read in the last scan. */
+  unreadable: string[] = [];
 
-  constructor(root: string) {
+  /** `roots`: the folders inside `root` to scan, chosen on the web page. Empty = all of it. */
+  constructor(root: string, roots: () => readonly string[] = () => []) {
     this.root = root;
+    this.#roots = roots;
   }
 
   absolute(path: string): string {
@@ -35,13 +48,30 @@ export class Library {
     }
   }
 
+  /** Throws if nothing could be read. A chosen folder that is missing is skipped and listed in `unreadable`. */
   async scan(): Promise<string[]> {
-    const entries = await readdir(this.root, { recursive: true, withFileTypes: true });
-    this.files = entries
-      .filter((e) => !e.isDirectory() && !e.name.startsWith("."))
-      .filter((e) => VIDEO.has(extname(e.name).toLowerCase()))
-      .map((e) => relative(this.root, join(e.parentPath, e.name)).split(sep).join("/"))
-      .sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+    const roots = this.#roots();
+    const found = new Set<string>();
+    const unreadable: string[] = [];
+    for (const dir of roots.length === 0 ? [""] : roots) {
+      let entries;
+      try {
+        entries = await readdir(join(this.root, dir), { recursive: true, withFileTypes: true });
+      } catch (error) {
+        if (roots.length === 0) throw error;
+        unreadable.push(dir);
+        continue;
+      }
+      for (const e of entries) {
+        if (e.isDirectory() || e.name.startsWith(".") || !VIDEO.has(extname(e.name).toLowerCase())) continue;
+        found.add(relative(this.root, join(e.parentPath, e.name)).split(sep).join("/"));
+      }
+    }
+    if (roots.length > 0 && unreadable.length === roots.length) {
+      throw new Error(`none of the library folders can be read: ${unreadable.join(", ")}`);
+    }
+    this.unreadable = unreadable;
+    this.files = [...found].sort(byName);
     return this.files;
   }
 

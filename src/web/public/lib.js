@@ -147,35 +147,137 @@ export function every(ms, fn) {
   };
 }
 
+const byName = (a, b) => a.localeCompare(b, "en", { numeric: true });
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
 /**
- * Library search with buttons on each result. `actions` is a list of
- * { text, label, run(video) }.
+ * Browses the library's folders or searches it, with a checkbox on every folder
+ * and video so several can be picked, across folders, and used at once.
+ *   rowActions:    [{ text, label, run(video) }]   buttons on each video
+ *   folderActions: [{ text, label, run(folder) }]  buttons on each folder ({ name, path, videos })
+ *   bulkActions:   [{ text, kind, run(paths) }]    buttons for what is ticked. Videos in ticked
+ *                  folders are included, in library order. Return false to keep the ticks.
  */
-export function libraryPicker(actions, placeholder = "Search the library") {
-  const results = h("div", { class: "results" });
+export function libraryBrowser({ rowActions = [], folderActions = [], bulkActions = [], placeholder = "Search the library" } = {}) {
+  let dir = "";
+  let query = "";
   let timer;
-  const search = async (q) => {
-    if (q.trim() === "") return fill(results);
-    const data = await api(`/api/library?q=${encodeURIComponent(q)}`);
-    fill(results,
-      data.files.length === 0 ? h("p", { class: "muted" }, "No videos match.") : null,
-      h("ul", { class: "list" }, data.files.map((v) =>
-        h("li", {}, videoName(v), h("div", { class: "actions" },
-          actions.map((a) => button(a.text, () => a.run(v), { label: a.label }))),
-        ))),
-      data.total > data.files.length
-        ? h("p", { class: "muted" }, `Showing ${data.files.length} of ${data.total}. Type more to narrow it down.`)
-        : null,
-    );
-  };
-  const input = h("input", {
+  const files = new Set();
+  const folders = new Map(); // path -> number of videos
+  const crumbs = h("nav", { class: "crumbs", "aria-label": "Folder" });
+  const list = h("div", { class: "results" });
+  const bar = h("div", { class: "selection", hidden: true });
+
+  const search = h("input", {
     type: "search",
     placeholder,
     "aria-label": placeholder,
     oninput: (e) => {
       clearTimeout(timer);
-      timer = setTimeout(() => attempt(() => search(e.target.value)), 250);
+      timer = setTimeout(() => {
+        query = e.target.value.trim();
+        attempt(draw);
+      }, 250);
     },
   });
-  return h("div", { class: "picker" }, input, results);
+
+  const tick = (label, checked, onchange) =>
+    h("input", { type: "checkbox", class: "tick", "aria-label": label, checked, onchange: (e) => onchange(e.target.checked) });
+
+  function drawBar() {
+    const count = [...folders.values()].reduce((sum, n) => sum + n, 0) + files.size;
+    bar.hidden = files.size + folders.size === 0;
+    const parts = [
+      folders.size > 0 ? plural(folders.size, "folder") : null,
+      files.size > 0 ? plural(files.size, "video") : null,
+    ].filter(Boolean).join(" and ");
+    fill(bar,
+      h("span", {}, `${parts} ticked${folders.size > 0 ? `, about ${plural(count, "video")}` : ""}`),
+      h("div", { class: "actions" },
+        bulkActions.map((a) => button(a.text, () => runBulk(a), { kind: a.kind })),
+        button("Clear", () => { files.clear(); folders.clear(); drawBar(); attempt(draw); }, { kind: "quiet" }),
+      ),
+    );
+  }
+
+  async function runBulk(action) {
+    const paths = new Set(files);
+    for (const folder of folders.keys()) {
+      const r = await api(`/api/library/paths?dir=${encodeURIComponent(folder)}`);
+      for (const p of r.paths) paths.add(p);
+    }
+    const ok = await action.run([...paths].sort(byName));
+    if (ok !== false) {
+      files.clear();
+      folders.clear();
+      drawBar();
+      await draw();
+    }
+  }
+
+  const fileRow = (v) =>
+    h("li", {},
+      tick(`Tick ${v.title}`, files.has(v.path), (on) => { on ? files.add(v.path) : files.delete(v.path); drawBar(); }),
+      videoName(v),
+      rowActions.length > 0
+        ? h("div", { class: "actions" }, rowActions.map((a) => button(a.text, () => a.run(v), { label: a.label })))
+        : null,
+    );
+
+  const folderRow = (f) =>
+    h("li", {},
+      tick(`Tick the folder ${f.name}`, folders.has(f.path), (on) => { on ? folders.set(f.path, f.videos) : folders.delete(f.path); drawBar(); }),
+      h("div", { class: "video" },
+        h("button", { type: "button", class: "link folder", onclick: () => go(f.path) }, `📁︎ ${f.name}`),
+        h("span", { class: "video-path" }, plural(f.videos, "video"))),
+      folderActions.length > 0
+        ? h("div", { class: "actions" }, folderActions.map((a) => button(a.text, () => a.run(f), { label: `${a.label ?? a.text}: ${f.name}` })))
+        : null,
+    );
+
+  async function draw() {
+    if (query) {
+      const data = await api(`/api/library?q=${encodeURIComponent(query)}`);
+      fill(crumbs, `Search results for "${query}"`);
+      return fill(list,
+        data.files.length === 0 ? h("p", { class: "muted" }, "No videos match.") : h("ul", { class: "list" }, data.files.map(fileRow)),
+        data.total > data.files.length ? h("p", { class: "muted" }, `Showing ${data.files.length} of ${data.total}. Type more to narrow it down.`) : null,
+      );
+    }
+    const data = await api(`/api/library?dir=${encodeURIComponent(dir)}`);
+    const parts = dir === "" ? [] : dir.split("/");
+    fill(crumbs,
+      h("button", { type: "button", class: "link", onclick: () => go("") }, "All folders"),
+      parts.map((part, i) => [" / ",
+        h("button", { type: "button", class: "link", onclick: () => go(parts.slice(0, i + 1).join("/")) }, part)]),
+    );
+    const shown = data.folders.map((f) => ({ ...f, path: dir ? `${dir}/${f.name}` : f.name }));
+    const all = shown.length + data.files.length;
+    const allTicked = all > 0 && shown.every((f) => folders.has(f.path)) && data.files.every((v) => files.has(v.path));
+    fill(list,
+      all > 1
+        ? h("label", { class: "check tick-all" },
+            tick("Tick everything in this folder", allTicked, (on) => {
+              for (const f of shown) on ? folders.set(f.path, f.videos) : folders.delete(f.path);
+              for (const v of data.files) on ? files.add(v.path) : files.delete(v.path);
+              drawBar();
+              attempt(draw);
+            }),
+            " Tick everything here")
+        : null,
+      h("ul", { class: "list" }, shown.map(folderRow), data.files.map(fileRow)),
+      data.total > data.files.length ? h("p", { class: "muted" }, `Showing ${data.files.length} of ${data.total} videos. Tick the folder to use them all.`) : null,
+      all === 0 ? h("p", { class: "muted" }, "No videos here.") : null,
+    );
+  }
+
+  function go(to) {
+    dir = to;
+    query = "";
+    search.value = "";
+    attempt(draw);
+  }
+
+  attempt(draw);
+  return Object.assign(h("div", { class: "picker" }, search, crumbs, list, bar), { refresh: () => attempt(draw) });
 }

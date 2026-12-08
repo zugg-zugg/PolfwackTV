@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
+import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { type TestContext, test } from "node:test";
 import { Library } from "../src/core/library.ts";
@@ -19,9 +20,12 @@ const CERT = readFileSync(new URL("fixtures/test-tls.crt", import.meta.url));
 const KEY = readFileSync(new URL("fixtures/test-tls.key", import.meta.url));
 
 async function start(t: TestContext, extra: Partial<WebDeps> = {}) {
-  const library = new Library(mediaFolder(t, "Movies/Alien.mkv", "Movies/Heat.mkv", "Shows/Ep1.mkv"));
-  await library.scan();
   const store = new Store(":memory:");
+  const library = new Library(
+    mediaFolder(t, "Movies/Alien.mkv", "Movies/Heat.mkv", "Shows/Ep1.mkv"),
+    () => store.libraryRoots(),
+  );
+  await library.scan();
   const clock = { now: Date.now() };
   const logDir = tempDir(t);
   const server = createWebServer({
@@ -332,4 +336,86 @@ test("answers only to the allowed host names, when they are set", async (t) => {
   const evil = await raw(port, "/api/login", { headers: { host: "evil.example" }, body: { password: PASSWORD } });
   assert.equal(evil.status, 421);
   assert.equal(evil.headers["set-cookie"], undefined);
+});
+
+test("the new routes need a session too", async (t) => {
+  const { call } = await start(t);
+  for (const path of ["library/paths", "settings/library", "media/folders"]) {
+    assert.equal((await call(`/api/${path}`)).status, 401, path);
+  }
+  for (const path of ["settings/library", "playlists/append", "playlists/folder"]) {
+    assert.equal((await call(`/api/${path}`, {})).status, 401, path);
+  }
+});
+
+test("chooses the library folders from the media folder", async (t) => {
+  const { call, login, store, library } = await start(t);
+  await login();
+  mkdirSync(join(library.root, "Empty", "Deeper"), { recursive: true });
+  mkdirSync(join(library.root, ".hidden"));
+
+  const top = (await call("/api/media/folders")).json;
+  assert.deepEqual(top.folders.map((f: any) => [f.name, f.videos]), [["Empty", 0], ["Movies", 2], ["Shows", 1]]);
+  const inner = (await call("/api/media/folders?dir=Empty")).json;
+  assert.deepEqual(inner.folders.map((f: any) => f.path), ["Empty/Deeper"]);
+  for (const dir of ["..", "Movies/../..", "../etc", "Nope"]) {
+    const r = await call(`/api/media/folders?dir=${encodeURIComponent(dir)}`);
+    assert.ok([400, 404].includes(r.status), dir);
+  }
+
+  assert.deepEqual((await call("/api/settings/library", { roots: ["/Movies/", "Shows"] })).json, { videos: 3 });
+  assert.deepEqual(store.libraryRoots(), ["Movies", "Shows"]);
+  assert.deepEqual((await call("/api/settings/library", { roots: ["Shows"] })).json, { videos: 1 });
+  assert.deepEqual(library.files, ["Shows/Ep1.mkv"], "rescanned straight away");
+  const settings = (await call("/api/settings/library")).json;
+  assert.deepEqual(settings.roots, [{ path: "Shows", videos: 1, readable: true }]);
+  assert.equal(settings.mediaPath, "/srv/media");
+
+  assert.equal((await call("/api/settings/library", { roots: ["Nope"] })).status, 404);
+  assert.equal((await call("/api/settings/library", { roots: [".."] })).status, 400);
+  assert.match((await call("/api/settings/library", { roots: ["Empty", "Empty/Deeper"] })).json.error, /already inside/);
+  assert.deepEqual(store.libraryRoots(), ["Shows"], "a refused change changes nothing");
+  await call("/api/settings/library", { roots: [] });
+  assert.equal(library.files.length, 3, "no folders: the whole media folder");
+});
+
+test("adds whole folders and several videos at once", async (t) => {
+  const { call, login, store } = await start(t);
+  await login();
+  assert.deepEqual((await call("/api/library/paths?dir=Movies")).json.paths, ["Movies/Alien.mkv", "Movies/Heat.mkv"]);
+  assert.equal((await call("/api/library/paths")).json.paths.length, 3);
+
+  store.flag("Movies/Heat.mkv", "playback", "corrupt", null);
+  const added = await call("/api/queue/add", { paths: ["Movies/Alien.mkv", "Movies/Heat.mkv"] });
+  assert.deepEqual(added.json, { added: 1, skipped: 1 });
+  assert.equal((await call("/api/queue/add", { paths: ["Movies/Alien.mkv", "../x"] })).status, 400);
+
+  await call("/api/playlists/create", { name: "Mix", items: ["Shows/Ep1.mkv"] });
+  assert.deepEqual((await call("/api/playlists/append", { name: "mix", paths: ["Movies/Alien.mkv"] })).json, { added: 1 });
+  assert.deepEqual(store.playlistItems("Mix"), ["Shows/Ep1.mkv", "Movies/Alien.mkv"]);
+});
+
+test("playlists can follow a folder, and can't be edited by hand while they do", async (t) => {
+  const { call, login, store } = await start(t);
+  await login();
+  assert.equal((await call("/api/playlists/create", { name: "Films", folder: "Movies" })).status, 200);
+  assert.deepEqual(store.playlistItems("Films"), ["Movies/Alien.mkv", "Movies/Heat.mkv"]);
+  assert.equal((await call("/api/playlist?name=Films")).json.folder, "Movies");
+  assert.equal((await call("/api/playlists/create", { name: "None", folder: "Nope" })).status, 400);
+
+  for (const [path, body] of [
+    ["items", { name: "Films", items: [] }],
+    ["append", { name: "Films", paths: ["Shows/Ep1.mkv"] }],
+    ["import", { name: "Films", text: "Shows/Ep1.mkv", replace: true }],
+  ] as const) {
+    const r = await call(`/api/playlists/${path}`, body);
+    assert.equal(r.status, 409, path);
+    assert.match(r.json.error, /follows the folder "Movies"/);
+  }
+
+  await call("/api/playlists/folder", { name: "Films", folder: null });
+  assert.equal((await call("/api/playlists/append", { name: "Films", paths: ["Shows/Ep1.mkv"] })).status, 200);
+  assert.deepEqual((await call("/api/playlists/folder", { name: "Films", folder: "Shows" })).json, { videos: 1 });
+  assert.deepEqual(store.playlistItems("Films"), ["Shows/Ep1.mkv"]);
+  assert.equal((await call("/api/playlists")).json.playlists[0].folder, "Shows");
 });

@@ -1,9 +1,10 @@
 import { readdirSync, readFileSync } from "node:fs";
+import { readdir, realpath, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { extname, join, relative, sep } from "node:path";
 import { z } from "zod";
-import { type Library, title } from "../core/library.ts";
+import { inFolder, type Library, title } from "../core/library.ts";
 import type { Log } from "../core/log.ts";
 import { type Store, WEB_USER } from "../core/store.ts";
 import type { Auth } from "./auth.ts";
@@ -36,6 +37,8 @@ const DAY_MS = 24 * 3600_000;
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
 const SEARCH_LIMIT = 200;
 const FOLDER_FILES_LIMIT = 2000;
+/** Most videos one request may add to the queue or a playlist. */
+const BULK_LIMIT = 50_000;
 /** The streamer reports every 5 seconds, the bot every 30. */
 const STREAMER_ONLINE_MS = 30_000;
 const BOT_ONLINE_MS = 90_000;
@@ -95,17 +98,37 @@ const playlistName = z
   .trim()
   .refine(validPlaylistName, "Use 1-100 characters, without / \\ : * ? \" < > | or a leading dot.");
 const libraryPath = z.string().min(1).max(4096);
+/**
+ * A folder inside the media folder, as "TV/Show". Backslashes and outer slashes
+ * are tidied. "." and ".." are refused, so it can't point outside.
+ */
+const folderPath = z
+  .string()
+  .max(4096)
+  .transform((s) => s.trim().replaceAll("\\", "/").replace(/^\/+|\/+$/g, "").replace(/\/{2,}/g, "/"))
+  .refine((s) => s.split("/").every((part) => part !== "." && part !== ".."), "That folder name isn't allowed.");
+const nonEmptyFolder = folderPath.refine((s) => s !== "", "Choose a folder.");
 const Bodies = {
   login: z.object({ password: z.string().max(1024) }),
   player: z.discriminatedUnion("action", [
     z.object({ action: z.enum(["pause", "resume", "skip"]) }),
     z.object({ action: z.literal("play"), path: libraryPath }),
   ]),
-  add: z.object({ path: libraryPath }),
+  add: z.union([
+    z.object({ path: libraryPath }),
+    z.object({ paths: z.array(libraryPath).min(1).max(BULK_LIMIT) }),
+  ]),
+  append: z.object({ name: z.string(), paths: z.array(libraryPath).min(1).max(BULK_LIMIT) }),
+  follow: z.object({ name: z.string(), folder: nonEmptyFolder.nullable() }),
+  roots: z.object({ roots: z.array(nonEmptyFolder).max(100) }),
   id: z.object({ id: z.int() }),
   move: z.object({ id: z.int(), index: z.int().min(0) }),
-  create: z.object({ name: playlistName, items: z.array(libraryPath).max(50_000).default([]) }),
-  items: z.object({ name: z.string(), items: z.array(libraryPath).max(50_000) }),
+  create: z.object({
+    name: playlistName,
+    items: z.array(libraryPath).max(BULK_LIMIT).default([]),
+    folder: nonEmptyFolder.optional(),
+  }),
+  items: z.object({ name: z.string(), items: z.array(libraryPath).max(BULK_LIMIT) }),
   name: z.object({ name: z.string() }),
   rename: z.object({ name: z.string(), to: playlistName }),
   load: z.object({ name: z.string().nullable() }),
@@ -154,6 +177,30 @@ export function createWebServer(deps: WebDeps): Server {
     const p = store.playlistInfo().find((i) => i.name.toLowerCase() === name.toLowerCase());
     if (!p) throw new HttpError(404, "There is no playlist with that name.");
     return p;
+  };
+  const fixedList = (p: { folder: string | null }) => {
+    if (p.folder !== null) {
+      throw new HttpError(409, `This playlist follows the folder "${p.folder}". Stop following it to edit it by hand.`);
+    }
+  };
+  const videosIn = (folder: string) => {
+    const paths = inFolder(library.files, folder);
+    if (paths.length === 0) throw new HttpError(400, "There are no videos in that folder.");
+    return paths;
+  };
+  /** A real folder inside the media folder, not reached through a link that leads outside it. */
+  const mediaFolder = async (folder: string) => {
+    const root = await realpath(library.root);
+    let real: string;
+    try {
+      real = await realpath(join(library.root, folder));
+      if (!(await stat(real)).isDirectory()) throw new Error("not a folder");
+    } catch {
+      throw new HttpError(404, `There is no folder "${folder}" in the media folder.`);
+    }
+    if (real !== root && !real.startsWith(root + sep)) {
+      throw new HttpError(400, "That folder is outside the media folder.");
+    }
   };
   const changed = (action: string, data: object = {}) => {
     log.info({ source: "web", action, ...data }, `web: ${action}`);
@@ -229,12 +276,18 @@ export function createWebServer(deps: WebDeps): Server {
     },
 
     "POST /api/queue/add": ({ body }) => {
-      const { path } = parse(Bodies.add, body);
-      if (!store.enqueue(check(path), WEB_USER)) {
-        throw new HttpError(409, "That video is flagged as broken. Unblock it first.");
+      const input = parse(Bodies.add, body);
+      if ("path" in input) {
+        if (!store.enqueue(check(input.path), WEB_USER)) {
+          throw new HttpError(409, "That video is flagged as broken. Unblock it first.");
+        }
+        changed("queue add", { path: input.path });
+        return { added: 1, skipped: 0 };
       }
-      changed("queue add", { path });
-      return { ok: true };
+      const paths = input.paths.map(check);
+      const added = paths.filter((p) => store.enqueue(p, WEB_USER)).length;
+      changed("queue add", { videos: added });
+      return { added, skipped: paths.length - added };
     },
 
     "POST /api/queue/remove": ({ body }) => {
@@ -289,6 +342,58 @@ export function createWebServer(deps: WebDeps): Server {
       };
     },
 
+    "GET /api/library/paths": ({ url }) => {
+      const dir = parse(folderPath, url.searchParams.get("dir") ?? "");
+      const paths = dir === "" ? library.files : inFolder(library.files, dir);
+      if (paths.length > BULK_LIMIT) {
+        throw new HttpError(400, `That folder has more than ${BULK_LIMIT} videos. Choose a smaller one.`);
+      }
+      return { paths };
+    },
+
+    "GET /api/settings/library": () => {
+      const roots = store.libraryRoots();
+      return {
+        mediaPath: deps.host.media ?? null,
+        videos: library.files.length,
+        roots: roots.map((path) => ({
+          path,
+          videos: inFolder(library.files, path).length,
+          readable: !library.unreadable.includes(path),
+        })),
+      };
+    },
+
+    "POST /api/settings/library": async ({ body }) => {
+      const roots = [...new Set(parse(Bodies.roots, body).roots)].sort();
+      for (const r of roots) {
+        const outer = roots.find((o) => o !== r && r.startsWith(`${o}/`));
+        if (outer) throw new HttpError(400, `"${r}" is already inside "${outer}".`);
+        await mediaFolder(r);
+      }
+      store.setLibraryRoots(roots);
+      await deps.rescan();
+      changed("library folders", { roots });
+      return { videos: library.files.length };
+    },
+
+    "GET /api/media/folders": async ({ url }) => {
+      const dir = parse(folderPath, url.searchParams.get("dir") ?? "");
+      if (dir !== "") await mediaFolder(dir);
+      const entries = await readdir(join(library.root, dir), { withFileTypes: true });
+      return {
+        dir,
+        folders: entries
+          .filter((e) => e.isDirectory() && !e.name.startsWith("."))
+          .map((e) => e.name)
+          .sort((a, b) => a.localeCompare(b, "en", { numeric: true }))
+          .map((name) => {
+            const path = dir === "" ? name : `${dir}/${name}`;
+            return { name, path, videos: inFolder(library.files, path).length };
+          }),
+      };
+    },
+
     "POST /api/library/rescan": async () => {
       await deps.rescan();
       changed("library rescan");
@@ -303,6 +408,7 @@ export function createWebServer(deps: WebDeps): Server {
         size: p.size,
         missing: p.missing,
         file: p.fileName,
+        folder: p.folder,
         validName: validPlaylistName(p.name),
       })),
     }),
@@ -314,16 +420,18 @@ export function createWebServer(deps: WebDeps): Server {
         name: p.name,
         missing: p.missing,
         file: p.fileName,
+        folder: p.folder,
         items: store.playlistItems(p.name).map((path) => video(path, blocked)),
       };
     },
 
     "POST /api/playlists/create": ({ body }) => {
-      const { name, items } = parse(Bodies.create, body);
-      if (!store.createPlaylist(name, items.map(check))) {
+      const { name, items, folder } = parse(Bodies.create, body);
+      const paths = folder === undefined ? items.map(check) : videosIn(folder);
+      if (!store.createPlaylist(name, paths, 0, folder ?? null)) {
         throw new HttpError(409, "That name is taken.");
       }
-      changed("playlist create", { playlist: name, videos: items.length });
+      changed("playlist create", { playlist: name, videos: paths.length, folder });
       syncSoon();
       return { ok: true };
     },
@@ -331,10 +439,31 @@ export function createWebServer(deps: WebDeps): Server {
     "POST /api/playlists/items": ({ body }) => {
       const { name, items } = parse(Bodies.items, body);
       const p = playlistExists(name);
+      fixedList(p);
       store.setPlaylistItems(p.name, items.map(check));
       changed("playlist edit", { playlist: p.name, videos: items.length });
       syncSoon();
       return { ok: true };
+    },
+
+    "POST /api/playlists/append": ({ body }) => {
+      const { name, paths } = parse(Bodies.append, body);
+      const p = playlistExists(name);
+      fixedList(p);
+      store.setPlaylistItems(p.name, [...store.playlistItems(p.name), ...paths.map(check)]);
+      changed("playlist add", { playlist: p.name, videos: paths.length });
+      syncSoon();
+      return { added: paths.length };
+    },
+
+    "POST /api/playlists/folder": ({ body }) => {
+      const { name, folder } = parse(Bodies.follow, body);
+      const p = playlistExists(name);
+      if (folder !== null) videosIn(folder);
+      store.setPlaylistFolder(p.name, folder, library.files);
+      changed(folder === null ? "playlist unfollow" : "playlist follow", { playlist: p.name, folder });
+      syncSoon();
+      return { videos: store.playlistItems(p.name).length };
     },
 
     "POST /api/playlists/rename": ({ body }) => {
@@ -367,8 +496,10 @@ export function createWebServer(deps: WebDeps): Server {
       if (entries > 0 && paths.length === 0) {
         throw new HttpError(400, "None of the entries in that file are in the media library.");
       }
-      const exists = store.playlistInfo().some((p) => p.name.toLowerCase() === name.toLowerCase());
+      const old = store.playlistInfo().find((p) => p.name.toLowerCase() === name.toLowerCase());
+      const exists = old !== undefined;
       if (exists && !replace) throw new HttpError(409, "That name is taken.");
+      if (old) fixedList(old);
       if (exists) store.setPlaylistItems(name, paths, missing);
       else store.createPlaylist(name, paths, missing);
       changed("playlist import", { playlist: name, videos: paths.length, missing });

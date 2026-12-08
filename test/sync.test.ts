@@ -157,3 +157,26 @@ test("a missing folder is reported, not thrown", async (t) => {
   await sync.run();
   assert.equal(sync.status.error, null);
 });
+
+test("a playlist that follows a folder rewrites its file instead of importing edits", async (t) => {
+  const { store, sync, file, write } = await setup(t);
+  store.createPlaylist("All", ["a.mkv", "b.mkv"], 0, "Shows");
+  await sync.run();
+  write("All.m3u8", ["c.mkv"], 60);
+  await sync.run();
+  assert.deepEqual(store.playlistItems("All"), ["a.mkv", "b.mkv"]);
+  assert.equal(
+    readFileSync(file("All.m3u8"), "utf8"),
+    "#EXTM3U\n#EXTINF:-1,a\n../media/a.mkv\n#EXTINF:-1,b\n../media/b.mkv\n",
+  );
+});
+
+test("a deleted playlist's file is removed even if its time is ahead of the clock", async (t) => {
+  const { store, sync, file, write } = await setup(t);
+  write("Ahead.m3u8", ["a.mkv"], 60); // as a file server with a fast clock would stamp it
+  await sync.run();
+  store.deletePlaylist("Ahead");
+  await sync.run();
+  assert.equal(existsSync(file("Ahead.m3u8")), false);
+  assert.deepEqual(store.playlists(), []);
+});

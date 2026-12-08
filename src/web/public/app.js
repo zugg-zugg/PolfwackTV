@@ -7,9 +7,10 @@ import logs from "./pages/logs.js";
 import metrics from "./pages/metrics.js";
 import playlists from "./pages/playlists.js";
 import queue from "./pages/queue.js";
+import settings from "./pages/settings.js";
 
 /** Each page: { title, render(root) -> optional cleanup function }. Add new pages here. */
-const PAGES = { dashboard, queue, playlists, library, flagged, history, metrics, logs };
+const PAGES = { dashboard, queue, playlists, library, flagged, history, metrics, logs, settings };
 
 const main = document.getElementById("main");
 const nav = document.getElementById("nav");

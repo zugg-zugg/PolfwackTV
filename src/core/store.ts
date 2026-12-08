@@ -1,4 +1,5 @@
 import Database from "better-sqlite3";
+import { inFolder } from "./library.ts";
 
 /**
  * The only link between the bot and the streamer. The bot records what should
@@ -73,12 +74,16 @@ export interface PlaylistInfo {
   syncedAt: number | null;
   fileName: string | null;
   fileMtime: number | null;
+  /** Library folder whose videos this playlist always holds. null = a hand-made list. */
+  folder: string | null;
 }
 
 export interface Tombstone {
   name: string;
   fileName: string | null;
   at: number;
+  /** The file's time when it last matched the playlist. Unchanged since = safe to delete. */
+  fileMtime: number | null;
 }
 
 /** Added to the queue from the web page rather than by a Discord user. */
@@ -167,6 +172,12 @@ CREATE TABLE sessions (
   created_at INTEGER NOT NULL,
   seen_at INTEGER NOT NULL
 );
+`,
+  // 3: library folders chosen on the web page, and playlists that follow a folder
+  `
+CREATE TABLE library_roots (path TEXT PRIMARY KEY);
+ALTER TABLE playlists ADD COLUMN folder TEXT;
+ALTER TABLE playlist_tombstones ADD COLUMN file_mtime REAL;
 `,
 ];
 
@@ -371,15 +382,17 @@ export class Store {
     return this.#all(
       `SELECT name, (SELECT count(*) FROM playlist_items WHERE playlist = name) AS size, missing,
          updated_at AS updatedAt, synced_at AS syncedAt, file_name AS fileName,
-         file_mtime AS fileMtime
+         file_mtime AS fileMtime, folder
        FROM playlists ORDER BY name`,
     );
   }
 
-  /** Returns false if the name is taken. */
-  createPlaylist(name: string, paths: string[], missing = 0): boolean {
+  /** Returns false if the name is taken. `folder`: the playlist follows that library folder. */
+  createPlaylist(name: string, paths: string[], missing = 0, folder: string | null = null): boolean {
     return this.#tx(() => {
-      if (!this.#run("INSERT OR IGNORE INTO playlists (name) VALUES (?)", name)) return false;
+      if (!this.#run("INSERT OR IGNORE INTO playlists (name, folder) VALUES (?, ?)", name, folder)) {
+        return false;
+      }
       this.#fillPlaylist(name, paths, missing);
       return true;
     });
@@ -392,6 +405,7 @@ export class Store {
       const paths = [...(current ? [current] : []), ...this.queue().map((q) => q.path)];
       if (paths.length === 0) return 0;
       this.#run("INSERT OR IGNORE INTO playlists (name) VALUES (?)", name);
+      this.#run("UPDATE playlists SET folder = NULL WHERE name = ?", name); // now a fixed list
       this.#fillPlaylist(name, paths, 0);
       return paths.length;
     });
@@ -411,8 +425,8 @@ export class Store {
   /** Returns false if there is no such playlist or the new name is taken. */
   renamePlaylist(from: string, to: string): boolean {
     return this.#tx(() => {
-      const [old] = this.#all<{ name: string; fileName: string | null; missing: number }>(
-        "SELECT name, file_name AS fileName, missing FROM playlists WHERE name = ?",
+      const [old] = this.#all<{ name: string; fileName: string | null; fileMtime: number | null; missing: number; folder: string | null }>(
+        "SELECT name, file_name AS fileName, file_mtime AS fileMtime, missing, folder FROM playlists WHERE name = ?",
         from,
       );
       if (!old) return false;
@@ -420,11 +434,47 @@ export class Store {
       const items = this.playlistItems(from);
       const active = this.player().playlist?.toLowerCase() === old.name.toLowerCase();
       this.#run("DELETE FROM playlists WHERE name = ?", from);
-      if (old.fileName !== null) this.#tombstone(old.name, old.fileName);
-      this.#run("INSERT INTO playlists (name) VALUES (?)", to);
+      if (old.fileName !== null) this.#tombstone(old.name, old.fileName, old.fileMtime);
+      this.#run("INSERT INTO playlists (name, folder) VALUES (?, ?)", to, old.folder);
       this.#fillPlaylist(to, items, old.missing);
       if (active) this.#run("UPDATE player SET playlist = ?", to);
       return true;
+    });
+  }
+
+  /**
+   * Makes a playlist follow a library folder, filling it from `files` now, or
+   * (folder null) turns it back into a fixed list that keeps its videos.
+   * Returns false if there is no such playlist.
+   */
+  setPlaylistFolder(name: string, folder: string | null, files: readonly string[]): boolean {
+    return this.#tx(() => {
+      if (!this.#run("UPDATE playlists SET folder = ? WHERE name = ?", folder, name)) return false;
+      if (folder !== null) this.#fillPlaylist(name, inFolder(files, folder), 0);
+      return true;
+    });
+  }
+
+  /**
+   * Brings playlists that follow a folder in line with a fresh library scan.
+   * A folder with no videos is left alone: its drive is probably not mounted.
+   * Returns the names of the playlists that changed.
+   */
+  refreshFolderPlaylists(files: readonly string[]): string[] {
+    return this.#tx(() => {
+      const changed: string[] = [];
+      const linked = this.#all<{ name: string; folder: string }>(
+        "SELECT name, folder FROM playlists WHERE folder IS NOT NULL",
+      );
+      for (const { name, folder } of linked) {
+        const paths = inFolder(files, folder);
+        if (paths.length === 0) continue;
+        const old = this.playlistItems(name);
+        if (old.length === paths.length && old.every((p, i) => p === paths[i])) continue;
+        this.#fillPlaylist(name, paths, 0);
+        changed.push(name);
+      }
+      return changed;
     });
   }
 
@@ -464,32 +514,47 @@ export class Store {
 
   deletePlaylist(name: string): boolean {
     return this.#tx(() => {
-      const [old] = this.#all<{ name: string; fileName: string | null }>(
-        "SELECT name, file_name AS fileName FROM playlists WHERE name = ?",
+      const [old] = this.#all<{ name: string; fileName: string | null; fileMtime: number | null }>(
+        "SELECT name, file_name AS fileName, file_mtime AS fileMtime FROM playlists WHERE name = ?",
         name,
       );
       if (!old) return false;
       this.#run("UPDATE player SET playlist = NULL WHERE playlist = ?", name);
       this.#run("DELETE FROM playlists WHERE name = ?", name);
-      if (old.fileName !== null) this.#tombstone(old.name, old.fileName);
+      if (old.fileName !== null) this.#tombstone(old.name, old.fileName, old.fileMtime);
       return true;
+    });
+  }
+
+  // ---- library folders ----
+
+  /** Folders inside the media folder that make up the library. Empty = all of it. */
+  libraryRoots(): string[] {
+    return this.#all<{ path: string }>("SELECT path FROM library_roots ORDER BY path").map((r) => r.path);
+  }
+
+  setLibraryRoots(paths: readonly string[]): void {
+    this.#tx(() => {
+      this.#run("DELETE FROM library_roots");
+      for (const p of paths) this.#run("INSERT OR IGNORE INTO library_roots (path) VALUES (?)", p);
     });
   }
 
   // ---- M3U folder sync ----
 
   /** Remembers a deleted playlist's file, so the sync deletes the file too. */
-  #tombstone(name: string, fileName: string): void {
+  #tombstone(name: string, fileName: string, fileMtime: number | null): void {
     this.#run(
-      "INSERT OR REPLACE INTO playlist_tombstones (name, file_name, at) VALUES (?, ?, ?)",
+      "INSERT OR REPLACE INTO playlist_tombstones (name, file_name, at, file_mtime) VALUES (?, ?, ?, ?)",
       name,
       fileName,
       Date.now(),
+      fileMtime,
     );
   }
 
   tombstones(): Tombstone[] {
-    return this.#all("SELECT name, file_name AS fileName, at FROM playlist_tombstones");
+    return this.#all("SELECT name, file_name AS fileName, at, file_mtime AS fileMtime FROM playlist_tombstones");
   }
 
   clearTombstone(name: string): void {

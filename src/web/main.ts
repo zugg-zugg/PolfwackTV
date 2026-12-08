@@ -47,12 +47,17 @@ try {
   for (;;) await waitBeating(60_000, false, `settings: ${(error as Error).message}`);
 }
 
-const library = new Library(mediaDir());
+const library = new Library(mediaDir(), () => store.libraryRoots());
 let scannedAt: number | null = null;
 const rescan = async () => {
   try {
-    await library.scan();
+    const files = await library.scan();
     scannedAt = Date.now();
+    const changed = store.refreshFolderPlaylists(files);
+    if (changed.length > 0) {
+      log.info({ playlists: changed }, "updated playlists that follow a folder");
+      void sync?.run();
+    }
   } catch (error) {
     log.error({ err: error }, "could not read the media folder");
   }
