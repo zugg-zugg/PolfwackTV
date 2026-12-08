@@ -1,0 +1,691 @@
+import Database from "better-sqlite3";
+
+/**
+ * The only link between the bot and the streamer. The bot records what should
+ * be playing; the streamer reads that and makes it so. Either process can be
+ * down without affecting the other.
+ *
+ * Every play of an item gets a new `playId`. Anything that acts on "the current
+ * video" passes the playId it saw, so a late skip, vote or position update can
+ * never hit the next video by accident.
+ */
+
+export interface PlayerState {
+  playId: number;
+  path: string | null;
+  position: number;
+  duration: number | null;
+  paused: boolean;
+  /** Playlist that refills the queue. null = the whole library, shuffled. */
+  playlist: string | null;
+}
+
+export interface QueueItem {
+  id: number;
+  path: string;
+  /** Discord user who asked for it. null = added automatically. */
+  addedBy: string | null;
+}
+
+export interface Flag {
+  path: string;
+  source: "user" | "playback";
+  reason: string;
+  reportedBy: string | null;
+  count: number;
+  lastAt: number;
+  /** Blocked files never play until the owner clears the flag. */
+  blocked: boolean;
+}
+
+export interface StreamerStatus {
+  seenAt: number;
+  status: string;
+  userId: string | null;
+  /** When it last went live. */
+  connectedAt: number | null;
+}
+
+/** How a play ended. */
+export type EndReason = "finished" | "skipped" | "vote" | "reported" | "failed" | "replaced";
+
+export interface HistoryEntry {
+  id: number;
+  path: string;
+  startedAt: number;
+  /** null while it is still the current video. */
+  endedAt: number | null;
+  /** Seconds reached. */
+  position: number;
+  duration: number | null;
+  how: EndReason | null;
+}
+
+/** A playlist with what the M3U folder sync needs to know about it. */
+export interface PlaylistInfo {
+  name: string;
+  size: number;
+  /** Entries left out on import because they are not in the library. */
+  missing: number;
+  /** Changes on every edit. */
+  updatedAt: number;
+  /** `updatedAt` when it last matched its file. null = never synced. */
+  syncedAt: number | null;
+  fileName: string | null;
+  fileMtime: number | null;
+}
+
+export interface Tombstone {
+  name: string;
+  fileName: string | null;
+  at: number;
+}
+
+/** Added to the queue from the web page rather than by a Discord user. */
+export const WEB_USER = "web";
+
+/** Each entry upgrades the database by one version (PRAGMA user_version). Append only. */
+const MIGRATIONS = [
+  `
+CREATE TABLE IF NOT EXISTS queue (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  pos INTEGER NOT NULL,
+  path TEXT NOT NULL,
+  added_by TEXT,
+  auto INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS queue_order ON queue (auto, pos);
+CREATE TABLE IF NOT EXISTS playlists (name TEXT PRIMARY KEY COLLATE NOCASE);
+CREATE TABLE IF NOT EXISTS playlist_items (
+  playlist TEXT NOT NULL COLLATE NOCASE REFERENCES playlists (name) ON DELETE CASCADE,
+  pos INTEGER NOT NULL,
+  path TEXT NOT NULL,
+  PRIMARY KEY (playlist, pos)
+);
+CREATE TABLE IF NOT EXISTS flags (
+  path TEXT PRIMARY KEY,
+  source TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  reported_by TEXT,
+  count INTEGER NOT NULL,
+  last_at INTEGER NOT NULL,
+  blocked INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS votes (user_id TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS player (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  play_id INTEGER NOT NULL DEFAULT 0,
+  path TEXT,
+  position REAL NOT NULL DEFAULT 0,
+  duration REAL,
+  paused INTEGER NOT NULL DEFAULT 0,
+  playlist TEXT COLLATE NOCASE
+);
+CREATE TABLE IF NOT EXISTS streamer (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  seen_at INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'never started',
+  user_id TEXT,
+  crashes INTEGER NOT NULL DEFAULT 0
+);
+INSERT OR IGNORE INTO player (id) VALUES (1);
+INSERT OR IGNORE INTO streamer (id) VALUES (1);
+`,
+  `
+CREATE TABLE history (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  play_id INTEGER NOT NULL,
+  path TEXT NOT NULL,
+  started_at INTEGER NOT NULL,
+  ended_at INTEGER,
+  position REAL NOT NULL DEFAULT 0,
+  duration REAL,
+  how TEXT
+);
+CREATE INDEX history_started ON history (started_at);
+CREATE INDEX history_play ON history (play_id);
+CREATE TABLE streamer_starts (at INTEGER NOT NULL);
+ALTER TABLE streamer ADD COLUMN connected_at INTEGER;
+CREATE TABLE bot (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  seen_at INTEGER NOT NULL DEFAULT 0,
+  viewers INTEGER NOT NULL DEFAULT 0
+);
+INSERT INTO bot (id) VALUES (1);
+ALTER TABLE playlists ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE playlists ADD COLUMN synced_at INTEGER;
+ALTER TABLE playlists ADD COLUMN file_name TEXT;
+ALTER TABLE playlists ADD COLUMN file_mtime REAL;
+ALTER TABLE playlists ADD COLUMN missing INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE playlist_tombstones (
+  name TEXT PRIMARY KEY COLLATE NOCASE,
+  file_name TEXT,
+  at INTEGER NOT NULL
+);
+CREATE TABLE sessions (
+  id TEXT PRIMARY KEY,
+  created_at INTEGER NOT NULL,
+  seen_at INTEGER NOT NULL
+);
+`,
+];
+
+export class Store {
+  readonly #db: Database.Database;
+
+  constructor(file: string) {
+    this.#db = new Database(file, { timeout: 10_000 });
+    this.#db.pragma("journal_mode = WAL");
+    this.#db.pragma("synchronous = FULL"); // survive power loss, not just a crash
+    this.#db.pragma("foreign_keys = ON");
+    this.#tx(() => {
+      const version = this.#db.pragma("user_version", { simple: true }) as number;
+      for (const [i, sql] of MIGRATIONS.entries()) {
+        if (i < version) continue;
+        this.#db.exec(sql);
+        this.#db.pragma(`user_version = ${i + 1}`);
+      }
+    });
+  }
+
+  close(): void {
+    this.#db.close();
+  }
+
+  /** Takes the write lock up front; a read-then-write transaction could otherwise fail as busy. */
+  #tx<T>(fn: () => T): T {
+    return this.#db.transaction(fn).immediate();
+  }
+
+  #run(sql: string, ...args: unknown[]): number {
+    return this.#db.prepare(sql).run(...args).changes;
+  }
+
+  #all<T>(sql: string, ...args: unknown[]): T[] {
+    return this.#db.prepare(sql).all(...args) as T[];
+  }
+
+  // ---- player ----
+
+  player(): PlayerState {
+    const [row] = this.#all<Omit<PlayerState, "paused"> & { paused: number }>(
+      "SELECT play_id AS playId, path, position, duration, paused, playlist FROM player",
+    );
+    return { ...row!, paused: row!.paused === 1 };
+  }
+
+  /**
+   * Moves on to the next queued item, if `playId` is still the current one.
+   * Returns false if something else already moved on. `how` is recorded in the
+   * history as the way the current video ended.
+   */
+  advance(playId: number, how: EndReason = "skipped"): boolean {
+    return this.#tx(() => {
+      const now = this.player();
+      if (now.playId !== playId) return false;
+      const at = Date.now();
+      if (now.path !== null) {
+        this.#run(
+          `UPDATE history SET ended_at = ?, position = ?, duration = ?, how = ?
+           WHERE play_id = ? AND ended_at IS NULL`,
+          at,
+          now.position,
+          now.duration,
+          how,
+          playId,
+        );
+      }
+      const [next] = this.#all<{ id: number; path: string }>(
+        "SELECT id, path FROM queue ORDER BY auto, pos LIMIT 1",
+      );
+      if (next) this.#run("DELETE FROM queue WHERE id = ?", next.id);
+      this.#run("DELETE FROM votes");
+      this.#run(
+        "UPDATE player SET play_id = play_id + 1, path = ?, position = 0, duration = NULL",
+        next?.path ?? null,
+      );
+      if (next) {
+        this.#run(
+          "INSERT INTO history (play_id, path, started_at) VALUES (?, ?, ?)",
+          playId + 1,
+          next.path,
+          at,
+        );
+      }
+      return true;
+    });
+  }
+
+  /** Plays a file immediately, replacing the current one. Returns false if it is blocked. */
+  playNow(path: string, userId: string): boolean {
+    return this.#tx(() => {
+      if (this.isBlocked(path)) return false;
+      this.#run(
+        `INSERT INTO queue (pos, path, added_by, auto)
+         VALUES ((SELECT coalesce(min(pos), 0) - 1 FROM queue WHERE auto = 0), ?, ?, 0)`,
+        path,
+        userId,
+      );
+      this.setPaused(false);
+      return this.advance(this.player().playId, "replaced");
+    });
+  }
+
+  setPaused(paused: boolean): void {
+    this.#run("UPDATE player SET paused = ?", paused ? 1 : 0);
+  }
+
+  saveProgress(playId: number, position: number, duration: number | null): void {
+    this.#run(
+      "UPDATE player SET position = ?, duration = ? WHERE play_id = ?",
+      position,
+      duration,
+      playId,
+    );
+  }
+
+  // ---- queue: people's requests first, then automatically added items ----
+
+  queue(): QueueItem[] {
+    return this.#all("SELECT id, path, added_by AS addedBy FROM queue ORDER BY auto, pos");
+  }
+
+  /** Returns false if the file is blocked. */
+  enqueue(path: string, userId: string): boolean {
+    return this.#tx(() => {
+      if (this.isBlocked(path)) return false;
+      this.#append([path], userId, 0);
+      return true;
+    });
+  }
+
+  /** Tops up an empty queue. Does nothing if someone changed the queue or playlist meanwhile. */
+  refill(paths: string[], playlist: string | null): number {
+    return this.#tx(() => {
+      if (this.player().playlist !== playlist || this.queue().length > 0) return 0;
+      return this.#append(paths, null, 1);
+    });
+  }
+
+  remove(id: number): string | undefined {
+    return this.#all<{ path: string }>("DELETE FROM queue WHERE id = ? RETURNING path", id)[0]
+      ?.path;
+  }
+
+  /**
+   * Moves a queued item to a new place among the items of its own kind
+   * (requests or automatic), so requests still come first. Returns false if it is gone.
+   */
+  moveQueueItem(id: number, index: number): boolean {
+    return this.#tx(() => {
+      const [item] = this.#all<{ auto: number }>("SELECT auto FROM queue WHERE id = ?", id);
+      if (!item) return false;
+      const ids = this.#all<{ id: number }>(
+        "SELECT id FROM queue WHERE auto = ? ORDER BY pos",
+        item.auto,
+      ).map((r) => r.id);
+      ids.splice(ids.indexOf(id), 1);
+      ids.splice(Math.max(0, Math.min(index, ids.length)), 0, id);
+      const update = this.#db.prepare("UPDATE queue SET pos = ? WHERE id = ?");
+      ids.forEach((qid, pos) => update.run(pos + 1, qid));
+      return true;
+    });
+  }
+
+  /** Shuffles requests and automatic items separately, so requests still come first. */
+  shuffle(): number {
+    return this.#run("UPDATE queue SET pos = abs(random() % 1000000000)");
+  }
+
+  #append(paths: string[], userId: string | null, auto: 0 | 1): number {
+    const start = this.#all<{ pos: number }>(
+      "SELECT coalesce(max(pos), 0) + 1 AS pos FROM queue WHERE auto = ?",
+      auto,
+    )[0]!.pos;
+    const allowed = paths.filter((p) => !this.isBlocked(p));
+    const insert = this.#db.prepare(
+      "INSERT INTO queue (pos, path, added_by, auto) VALUES (?, ?, ?, ?)",
+    );
+    allowed.forEach((path, i) => insert.run(start + i, path, userId, auto));
+    return allowed.length;
+  }
+
+  // ---- playlists ----
+
+  playlists(): { name: string; size: number }[] {
+    return this.#all(
+      `SELECT name, (SELECT count(*) FROM playlist_items WHERE playlist = name) AS size
+       FROM playlists ORDER BY name`,
+    );
+  }
+
+  playlistItems(name: string): string[] {
+    return this.#all<{ path: string }>(
+      "SELECT path FROM playlist_items WHERE playlist = ? ORDER BY pos",
+      name,
+    ).map((r) => r.path);
+  }
+
+  /** Everything about each playlist, for the web page and the M3U folder sync. */
+  playlistInfo(): PlaylistInfo[] {
+    return this.#all(
+      `SELECT name, (SELECT count(*) FROM playlist_items WHERE playlist = name) AS size, missing,
+         updated_at AS updatedAt, synced_at AS syncedAt, file_name AS fileName,
+         file_mtime AS fileMtime
+       FROM playlists ORDER BY name`,
+    );
+  }
+
+  /** Returns false if the name is taken. */
+  createPlaylist(name: string, paths: string[], missing = 0): boolean {
+    return this.#tx(() => {
+      if (!this.#run("INSERT OR IGNORE INTO playlists (name) VALUES (?)", name)) return false;
+      this.#fillPlaylist(name, paths, missing);
+      return true;
+    });
+  }
+
+  /** Saves the current video and queue under a name, replacing any playlist already there. */
+  savePlaylist(name: string): number {
+    return this.#tx(() => {
+      const current = this.player().path;
+      const paths = [...(current ? [current] : []), ...this.queue().map((q) => q.path)];
+      if (paths.length === 0) return 0;
+      this.#run("INSERT OR IGNORE INTO playlists (name) VALUES (?)", name);
+      this.#fillPlaylist(name, paths, 0);
+      return paths.length;
+    });
+  }
+
+  /**
+   * Replaces a playlist's items. Returns its new `updatedAt`, or undefined if
+   * there is no such playlist.
+   */
+  setPlaylistItems(name: string, paths: string[], missing = 0): number | undefined {
+    return this.#tx(() => {
+      if (!this.#hasPlaylist(name)) return undefined;
+      return this.#fillPlaylist(name, paths, missing);
+    });
+  }
+
+  /** Returns false if there is no such playlist or the new name is taken. */
+  renamePlaylist(from: string, to: string): boolean {
+    return this.#tx(() => {
+      const [old] = this.#all<{ name: string; fileName: string | null; missing: number }>(
+        "SELECT name, file_name AS fileName, missing FROM playlists WHERE name = ?",
+        from,
+      );
+      if (!old) return false;
+      if (old.name.toLowerCase() !== to.toLowerCase() && this.#hasPlaylist(to)) return false;
+      const items = this.playlistItems(from);
+      const active = this.player().playlist?.toLowerCase() === old.name.toLowerCase();
+      this.#run("DELETE FROM playlists WHERE name = ?", from);
+      if (old.fileName !== null) this.#tombstone(old.name, old.fileName);
+      this.#run("INSERT INTO playlists (name) VALUES (?)", to);
+      this.#fillPlaylist(to, items, old.missing);
+      if (active) this.#run("UPDATE player SET playlist = ?", to);
+      return true;
+    });
+  }
+
+  #hasPlaylist(name: string): boolean {
+    return this.#all("SELECT 1 FROM playlists WHERE name = ?", name).length > 0;
+  }
+
+  /** Writes the items and marks the playlist changed. Returns the new `updatedAt`. */
+  #fillPlaylist(name: string, paths: string[], missing: number): number {
+    this.#run("DELETE FROM playlist_items WHERE playlist = ?", name);
+    const insert = this.#db.prepare("INSERT INTO playlist_items VALUES (?, ?, ?)");
+    paths.forEach((path, i) => insert.run(name, i, path));
+    this.#run("DELETE FROM playlist_tombstones WHERE name = ?", name);
+    // Always moves forward, even for two edits in the same millisecond.
+    return this.#all<{ at: number }>(
+      `UPDATE playlists SET missing = ?, updated_at = max(?, updated_at + 1)
+       WHERE name = ? RETURNING updated_at AS at`,
+      missing,
+      Date.now(),
+      name,
+    )[0]!.at;
+  }
+
+  /**
+   * Makes a playlist (or, for null, the whole library) the background rotation.
+   * Keeps the current video and people's requests. Returns undefined if there is
+   * no such playlist, otherwise the number of items queued.
+   */
+  loadPlaylist(name: string | null): number | undefined {
+    return this.#tx(() => {
+      if (name !== null && !this.#hasPlaylist(name)) return undefined;
+      this.#run("DELETE FROM queue WHERE auto = 1");
+      this.#run("UPDATE player SET playlist = ?", name);
+      return name === null ? 0 : this.#append(this.playlistItems(name), null, 1);
+    });
+  }
+
+  deletePlaylist(name: string): boolean {
+    return this.#tx(() => {
+      const [old] = this.#all<{ name: string; fileName: string | null }>(
+        "SELECT name, file_name AS fileName FROM playlists WHERE name = ?",
+        name,
+      );
+      if (!old) return false;
+      this.#run("UPDATE player SET playlist = NULL WHERE playlist = ?", name);
+      this.#run("DELETE FROM playlists WHERE name = ?", name);
+      if (old.fileName !== null) this.#tombstone(old.name, old.fileName);
+      return true;
+    });
+  }
+
+  // ---- M3U folder sync ----
+
+  /** Remembers a deleted playlist's file, so the sync deletes the file too. */
+  #tombstone(name: string, fileName: string): void {
+    this.#run(
+      "INSERT OR REPLACE INTO playlist_tombstones (name, file_name, at) VALUES (?, ?, ?)",
+      name,
+      fileName,
+      Date.now(),
+    );
+  }
+
+  tombstones(): Tombstone[] {
+    return this.#all("SELECT name, file_name AS fileName, at FROM playlist_tombstones");
+  }
+
+  clearTombstone(name: string): void {
+    this.#run("DELETE FROM playlist_tombstones WHERE name = ?", name);
+  }
+
+  /**
+   * Records that a playlist matches its file. Does nothing, and returns false, if
+   * the playlist changed after `updatedAt`: the next sync picks that change up.
+   */
+  markSynced(name: string, updatedAt: number, fileName: string, fileMtime: number): boolean {
+    return (
+      this.#run(
+        `UPDATE playlists SET synced_at = updated_at, file_name = ?, file_mtime = ?
+         WHERE name = ? AND updated_at = ?`,
+        fileName,
+        fileMtime,
+        name,
+        updatedAt,
+      ) > 0
+    );
+  }
+
+  // ---- vote-skip ----
+
+  /** Records a vote and returns everyone who has voted, or undefined if the video changed. */
+  vote(playId: number, userId: string): string[] | undefined {
+    return this.#tx(() => {
+      if (this.player().playId !== playId) return undefined;
+      this.#run("INSERT OR IGNORE INTO votes (user_id) VALUES (?)", userId);
+      return this.#all<{ id: string }>("SELECT user_id AS id FROM votes").map((r) => r.id);
+    });
+  }
+
+  // ---- broken files ----
+
+  isBlocked(path: string): boolean {
+    return this.#all("SELECT 1 FROM flags WHERE path = ? AND blocked = 1", path).length > 0;
+  }
+
+  flag(path: string, source: Flag["source"], reason: string, reportedBy: string | null): void {
+    this.#tx(() => {
+      this.#run(
+        `INSERT INTO flags VALUES (?, ?, ?, ?, 1, ?, 1)
+         ON CONFLICT (path) DO UPDATE SET source = excluded.source, reason = excluded.reason,
+           reported_by = excluded.reported_by, count = count + 1,
+           last_at = excluded.last_at, blocked = 1`,
+        path,
+        source,
+        reason,
+        reportedBy,
+        Date.now(),
+      );
+      this.#run("DELETE FROM queue WHERE path = ?", path);
+    });
+  }
+
+  /** Keeps the flags for review but lets the files play again. */
+  unblock(paths: string[]): void {
+    this.#tx(() => {
+      for (const path of paths) this.#run("UPDATE flags SET blocked = 0 WHERE path = ?", path);
+    });
+  }
+
+  flags(): Flag[] {
+    return this.#all<Omit<Flag, "blocked"> & { blocked: number }>(
+      `SELECT path, source, reason, reported_by AS reportedBy, count, last_at AS lastAt, blocked
+       FROM flags ORDER BY last_at DESC`,
+    ).map((f) => ({ ...f, blocked: f.blocked === 1 }));
+  }
+
+  /** Clears one flag, or all of them. */
+  clearFlags(path?: string): number {
+    return path === undefined
+      ? this.#run("DELETE FROM flags")
+      : this.#run("DELETE FROM flags WHERE path = ?", path);
+  }
+
+  // ---- streamer status ----
+
+  reportStreamer(status: string, userId?: string): void {
+    this.#run(
+      "UPDATE streamer SET seen_at = ?, status = ?, user_id = coalesce(?, user_id)",
+      Date.now(),
+      status,
+      userId ?? null,
+    );
+  }
+
+  streamer(): StreamerStatus {
+    return this.#all<StreamerStatus>(
+      `SELECT seen_at AS seenAt, status, user_id AS userId, connected_at AS connectedAt
+       FROM streamer`,
+    )[0]!;
+  }
+
+  /** Called each time the streamer goes live. */
+  streamerStarted(): void {
+    this.#tx(() => {
+      const at = Date.now();
+      this.#run("UPDATE streamer SET connected_at = ?", at);
+      this.#run("INSERT INTO streamer_starts (at) VALUES (?)", at);
+    });
+  }
+
+  /** Starts in a row that did not end in a stable run or a clean stop. */
+  crashes(): number {
+    return this.#all<{ n: number }>("SELECT crashes AS n FROM streamer")[0]!.n;
+  }
+
+  setCrashes(n: number): void {
+    this.#run("UPDATE streamer SET crashes = ?", n);
+  }
+
+  // ---- bot status ----
+
+  reportBot(viewers: number): void {
+    this.#run("UPDATE bot SET seen_at = ?, viewers = ?", Date.now(), viewers);
+  }
+
+  bot(): { seenAt: number; viewers: number } {
+    return this.#all<{ seenAt: number; viewers: number }>(
+      "SELECT seen_at AS seenAt, viewers FROM bot",
+    )[0]!;
+  }
+
+  // ---- history and metrics ----
+
+  /** Newest first. `before` is a history id, for paging. */
+  history(limit: number, before?: number): HistoryEntry[] {
+    return this.#all(
+      `SELECT id, path, started_at AS startedAt, ended_at AS endedAt, position, duration, how
+       FROM history WHERE id < ? ORDER BY id DESC LIMIT ?`,
+      before ?? Number.MAX_SAFE_INTEGER,
+      limit,
+    );
+  }
+
+  /** Plays since a time, oldest first, as [startedAt, seconds played, how]. */
+  playsSince(since: number): [number, number, EndReason | null][] {
+    const current = this.player();
+    return this.#all<{ startedAt: number; position: number; how: EndReason | null; playId: number }>(
+      `SELECT started_at AS startedAt, position, how, play_id AS playId
+       FROM history WHERE started_at >= ? ORDER BY id`,
+      since,
+    ).map((r) => [
+      r.startedAt,
+      r.how === null && r.playId === current.playId ? current.position : r.position,
+      r.how,
+    ]);
+  }
+
+  /** Most played files since a time. Failed attempts don't count. */
+  topPlayed(since: number, limit: number): { path: string; plays: number }[] {
+    return this.#all(
+      `SELECT path, count(*) AS plays FROM history
+       WHERE started_at >= ? AND (how IS NULL OR how != 'failed')
+       GROUP BY path ORDER BY plays DESC, path LIMIT ?`,
+      since,
+      limit,
+    );
+  }
+
+  streamerStartsSince(since: number): number {
+    return this.#all<{ n: number }>(
+      "SELECT count(*) AS n FROM streamer_starts WHERE at >= ?",
+      since,
+    )[0]!.n;
+  }
+
+  /** Deletes history and other records older than a time. */
+  prune(before: number): void {
+    this.#tx(() => {
+      this.#run("DELETE FROM history WHERE started_at < ? AND ended_at IS NOT NULL", before);
+      this.#run("DELETE FROM streamer_starts WHERE at < ?", before);
+      this.#run("DELETE FROM playlist_tombstones WHERE at < ?", before);
+    });
+  }
+
+  // ---- web sessions: stored as hashes, never the session ID itself ----
+
+  createSession(hash: string, now: number): void {
+    this.#run("INSERT INTO sessions VALUES (?, ?, ?)", hash, now, now);
+  }
+
+  /** True if the session is valid, and marks it used. Deletes expired sessions. */
+  useSession(hash: string, now: number, maxAgeMs: number, maxIdleMs: number): boolean {
+    this.#run(
+      "DELETE FROM sessions WHERE created_at < ? OR seen_at < ?",
+      now - maxAgeMs,
+      now - maxIdleMs,
+    );
+    return this.#run("UPDATE sessions SET seen_at = ? WHERE id = ?", now, hash) > 0;
+  }
+
+  deleteSession(hash: string): void {
+    this.#run("DELETE FROM sessions WHERE id = ?", hash);
+  }
+}

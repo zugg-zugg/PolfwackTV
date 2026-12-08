@@ -1,0 +1,81 @@
+name: discord-streamer
+
+x-common: &common
+  build: .
+  image: discord-media-streamer
+  restart: unless-stopped
+  # Required: lets the health check kill a hung app (PID 1 cannot be killed from inside).
+  init: true
+  # Hardening: the app writes only to /data, /playlists and /tmp, needs no Linux
+  # capabilities, and can't gain privileges.
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: /tmp
+  volumes:
+    - "${MEDIA_PATH:?set MEDIA_PATH in .env}:/media:ro"
+    - ./config:/config:ro
+    # Queue, playlists and flags. A Docker volume unless DATA_PATH names a folder.
+    - "${DATA_PATH:-data}:/data"
+  healthcheck:
+    test: ["CMD", "node", "src/healthcheck.ts"]
+    interval: 30s
+    timeout: 10s
+    retries: 3
+    start_period: 60s
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "5" }
+
+# No service depends on another, so each can restart alone.
+services:
+  bot:
+    <<: *common
+    command: ["node", "src/bot/main.ts"]
+    environment:
+      BOT_TOKEN: ${BOT_TOKEN:?set BOT_TOKEN in .env}
+      GUILD_ID: ${GUILD_ID:?set GUILD_ID in .env}
+      VOICE_CHANNEL_ID: ${VOICE_CHANNEL_ID:?set VOICE_CHANNEL_ID in .env}
+      DJ_ROLE_ID: ${DJ_ROLE_ID:-}
+      LOG_DIR: /data/logs
+
+  streamer:
+    <<: *common
+    command: ["node", "src/streamer/main.ts"]
+    environment:
+      STREAMER_USER_TOKEN: ${STREAMER_USER_TOKEN:?set STREAMER_USER_TOKEN in .env}
+      GUILD_ID: ${GUILD_ID:?set GUILD_ID in .env}
+      VOICE_CHANNEL_ID: ${VOICE_CHANNEL_ID:?set VOICE_CHANNEL_ID in .env}
+      LOG_DIR: /data/logs
+
+  # The web page. Holds no Discord token. Keep it on your home network or Tailscale.
+  # See "Securing the web page" in the README before making it reachable from anywhere else.
+  web:
+    <<: *common
+    command: ["node", "src/web/main.ts"]
+    ports:
+      # WEB_BIND=127.0.0.1 makes it reachable only through a proxy on the same machine.
+      - "${WEB_BIND:-0.0.0.0}:${WEB_PORT:-8095}:8080"
+    volumes:
+      - "${MEDIA_PATH:?set MEDIA_PATH in .env}:/media:ro"
+      - ./config:/config:ro
+      - "${DATA_PATH:-data}:/data"
+      # M3U playlist files, kept in step with the playlists. Must be writable by user 1000.
+      - "${PLAYLISTS_PATH:-./playlists}:/playlists"
+      # Optional HTTPS certificate and key, readable by user 1000.
+      - "${CERTS_PATH:-./certs}:/certs:ro"
+    environment:
+      WEB_PASSWORD: ${WEB_PASSWORD:?set WEB_PASSWORD in .env}
+      LOG_DIR: /data/logs
+      PLAYLISTS_DIR: /playlists
+      # The same folders as other programs see them, for paths inside M3U files.
+      HOST_MEDIA_PATH: ${MEDIA_PATH}
+      HOST_PLAYLISTS_PATH: ${PLAYLISTS_PATH:-}
+      # Optional security settings: see .env.example.
+      WEB_TLS_CERT: ${WEB_TLS_CERT:-}
+      WEB_TLS_KEY: ${WEB_TLS_KEY:-}
+      WEB_TRUSTED_PROXIES: ${WEB_TRUSTED_PROXIES:-}
+      WEB_ALLOWED_HOSTS: ${WEB_ALLOWED_HOSTS:-}
+
+volumes:
+  data:

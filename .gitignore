@@ -1,0 +1,6 @@
+node_modules
+.env
+# Created by docker compose next to this file
+data/
+playlists/
+certs/

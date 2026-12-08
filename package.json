@@ -1,0 +1,29 @@
+{
+  "name": "discord-media-streamer",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "bot": "node src/bot/main.ts",
+    "streamer": "node src/streamer/main.ts",
+    "test": "node --test \"test/*.test.ts\"",
+    "typecheck": "tsc"
+  },
+  "dependencies": {
+    "@dank074/discord-video-stream": "7.0.0",
+    "@lng2004/discord.js-selfbot-v13": "3.7.2",
+    "better-sqlite3": "13.2.0",
+    "discord.js": "14.28.1",
+    "node-av": "6.2.0",
+    "pino": "10.4.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "9.6.0",
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2"
+  }
+}

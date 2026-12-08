@@ -1,0 +1,207 @@
+# Discord media streamer
+
+Streams a folder of videos into a Discord voice channel around the clock, controlled by slash commands and a web page. It runs in three Docker containers: a normal bot for the commands, a streamer that logs in as a separate user account, and the web page.
+
+> **Account risk.** Discord doesn't let bots send video, so the streamer automates a user account. [Discord's rules forbid this](https://support.discord.com/hc/articles/115002192352) and it can terminate the account. Use a separate account you can afford to lose, never your own. [ARCHITECTURE.md](ARCHITECTURE.md) covers the alternatives.
+
+## What you need
+
+- An always-on Linux machine (x64 or arm64) with Docker and Docker Compose, ideally the one that stores your videos
+- Permission to add bots to your Discord server
+- A second Discord account for streaming
+
+Your videos must be readable by user ID 1000, which the containers run as.
+
+## Setup
+
+### 1. Create the bot
+
+1. In the [Developer Portal](https://discord.com/developers/applications), create an application.
+2. Under **Bot**, reset the token and copy it. No privileged intents are needed.
+3. Copy the **Application ID** from **General Information**. Put it in this link and open it to invite the bot:
+   `https://discord.com/oauth2/authorize?client_id=APPLICATION_ID&scope=bot+applications.commands&permissions=1024`
+
+The only permission it needs is **View Channels**, including on the voice channel.
+
+### 2. Prepare the streaming account
+
+1. Create the account, verify its email and phone, and turn on 2FA.
+2. Join it to your server. On the voice channel, allow it **View Channel**, **Connect**, **Speak** and **Video**.
+3. Log in to it at discord.com in a private browser window, completing 2FA or any captcha.
+4. Press F12 and open the **Network** tab. Click any channel, then select a request to `discord.com/api`.
+5. Under **Request Headers**, copy the value of **Authorization**. That is the token.
+6. Close the window **without logging out**. Logging out or changing the password cancels the token.
+
+The token gives full access to the account. Treat it like a password.
+
+### 3. Configure
+
+```sh
+cp .env.example .env
+chmod 600 .env
+mkdir -p playlists && chown 1000:1000 playlists
+```
+
+Fill in `.env`, including a `WEB_PASSWORD` of at least 12 characters. To copy server, channel and role IDs, turn on **Developer Mode** in Discord's Advanced settings, then right-click the item.
+
+`config/config.json` holds the vote threshold and video quality. `voteSkipRatio` is the share of people in the channel who must vote to skip. Discord limits accounts without Nitro to 720p at 30 fps. After a change, run `docker compose restart`.
+
+### 4. Start
+
+```sh
+docker compose build
+docker compose run --rm --no-deps streamer node --test "test/*.test.ts"
+docker compose up -d
+docker compose logs -f
+```
+
+The second command tests the image with real FFmpeg. The logs should show `ready` from the bot, `live` from the streamer and `web page ready`. Then open `http://<server>:8095` (or your `WEB_PORT`).
+
+### On Unraid
+
+This runs in Unraid's own Docker, without a VM. It needs the **Docker Compose Manager** plugin from Community Apps, and these differences from steps 3 and 4.
+
+1. **Copy the project over.** On your PC, in PowerShell, pack it without `node_modules`. Then copy it into the `appdata` share, over the network share or with `scp` to `root@<server>:/mnt/user/appdata/`:
+   ```powershell
+   tar -czf discordbot.tgz --exclude=node_modules -C $HOME\Desktop discordbot
+   ```
+   In Unraid's terminal (the `>_` icon), unpack it and create the data folder:
+   ```sh
+   mkdir -p /mnt/user/appdata/discord-streamer
+   tar -xzf /mnt/user/appdata/discordbot.tgz --strip-components=1 -C /mnt/user/appdata/discord-streamer
+   rm /mnt/user/appdata/discordbot.tgz
+   cd /mnt/user/appdata/discord-streamer
+   mkdir data playlists && chown 1000:1000 data playlists
+   ```
+
+2. **Fill in `.env`** as in step 3, with these two paths:
+   ```sh
+   MEDIA_PATH=/mnt/user/media
+   DATA_PATH=/mnt/POOL/appdata/discord-streamer/data
+   PLAYLISTS_PATH=/mnt/user/appdata/discord-streamer/playlists
+   ```
+   `MEDIA_PATH` can be a subfolder, such as `/mnt/user/media/Movies`. For `DATA_PATH`, replace `POOL` with the pool that holds `appdata` (for example `m2cache`). The database must use the pool's path, not `/mnt/user`, which is unreliable for databases. `PLAYLISTS_PATH` can be any share, such as `/mnt/user/media/playlists`, if you want to open the playlists from your PC.
+
+3. **Build and start it** from the same terminal, with the commands in step 4.
+
+4. **Make it start with Unraid.** In the **Docker** tab, under **Compose**, add a stack named exactly `discord-streamer`. Under its advanced settings, point it at `/mnt/user/appdata/discord-streamer`, then turn on **Autostart**. A different stack name would create a second, empty copy of the containers.
+
+The containers run as user 1000 and only read your media. Unraid's usual permissions let them, but if the logs say "nothing to play", run `ls -l` on a video folder and check that files are readable by everyone (`-rw-rw-rw-` or `-rw-r--r--`).
+
+If a video sits on an array disk that has spun down, the picture freezes for a few seconds while it spins up. That isn't treated as an error.
+
+## Web page
+
+Open `http://<server>:8095` and log in with `WEB_PASSWORD`. It has these pages:
+
+| Page | What it does |
+|---|---|
+| Dashboard | What's playing, pause, resume and skip, viewers, and whether the streamer and bot are up |
+| Queue | Reorder, remove, play now, shuffle, and add from the library |
+| Playlists | Create, edit, rename, delete and play playlists. Import and download M3U files. |
+| Library | Browse folders and search, then play, queue or add to a playlist. Rescan the media folder. |
+| Flagged | Broken videos, with unblock and clear |
+| History | Every video played in the last 180 days, and how it ended |
+| Metrics | Uptime, plays, failures, restarts, hours streamed per day, and most played |
+| Logs | Log history of all three services, with filters and search |
+
+**Keep it private.** By default it is plain HTTP with one password, meant for your home network and Tailscale. See [Securing the web page](#securing-the-web-page) to add HTTPS.
+
+**Playlist files.** Every playlist is also kept as an `.m3u8` file in `PLAYLISTS_PATH`, which VLC and similar players can open. It works both ways, within 15 seconds:
+- A playlist changed on the web page or in Discord rewrites its file.
+- A file you add, edit or delete in that folder updates the playlists. Other players' path styles are understood, including VLC's `file:///` links and Windows paths.
+- If both sides changed, the newer change wins.
+- Entries that aren't in the media library are left out and counted on the Playlists page.
+- While the media folder is unavailable, nothing is synced, so an unmounted drive can't empty your playlists.
+
+Playlist names that can't be file names, such as ones with `/` made in Discord, stay out of the folder.
+
+**Log history** is kept in `data/logs`, at most 55 MB per service. `docker compose logs` still works as before.
+
+### Securing the web page
+
+Always on:
+- **Password:** one password of at least 12 characters. After 5 wrong passwords, an address is locked out for a minute, doubling each time up to an hour.
+- **Sessions:** the cookie is `HttpOnly` and `SameSite=Strict`, and also `Secure` over HTTPS. Sessions are stored only as hashes, and end after 7 days unused or 30 days in all.
+- **Other sites can't use your login:** every change needs a header that other sites can't send, and a strict Content Security Policy blocks injected scripts and framing.
+- **Containers:** they have a read-only filesystem, no Linux capabilities and run as user 1000. The web container holds no Discord token.
+
+Optional, set in `.env`. Restart with `docker compose up -d` afterwards. The web log line `web page ready` lists what is active.
+
+| Setting | What it does |
+|---|---|
+| `CERTS_PATH`, `WEB_TLS_CERT`, `WEB_TLS_KEY` | Serves the page over HTTPS only, from a PEM certificate and key. `CERTS_PATH` is the folder on the server. The other two are the file paths inside the container, under `/certs`. Renewed files are picked up within an hour. |
+| `WEB_TRUSTED_PROXIES` | IP addresses of reverse proxies you run in front of the page. Their `X-Forwarded-For` and `X-Forwarded-Proto` headers are believed. Without this, the lockout treats everyone behind a proxy as one address. |
+| `WEB_ALLOWED_HOSTS` | The only host names the page answers to, such as `streamer.your-tailnet.ts.net,192.168.1.10`. This stops DNS rebinding attacks. |
+| `WEB_BIND` | The server address the port listens on. `127.0.0.1` allows only a proxy on the same machine. |
+
+**HTTPS with Tailscale.** If Tailscale runs on the server, it can issue a certificate for the server's tailnet name. Turn on HTTPS certificates in the Tailscale admin console, then run this on the server:
+```sh
+mkdir -p certs
+tailscale cert --cert-file certs/web.crt --key-file certs/web.key <server>.<your-tailnet>.ts.net
+chown -R 1000:1000 certs && chmod 600 certs/web.key
+```
+Set `CERTS_PATH=./certs` (on Unraid, the full path), `WEB_TLS_CERT=/certs/web.crt`, `WEB_TLS_KEY=/certs/web.key` and `WEB_ALLOWED_HOSTS=<server>.<your-tailnet>.ts.net`. Then open `https://<server>.<your-tailnet>.ts.net:8095`. The certificate lasts 90 days, so repeat the `tailscale cert` command monthly, for example with Unraid's User Scripts plugin. The page notices the new files by itself.
+
+**Behind a reverse proxy** such as nginx or Caddy, let the proxy handle HTTPS. Put the proxy's address, as it appears in the web log's `web: logged in` lines, in `WEB_TRUSTED_PROXIES`. Only list addresses that nothing else can send from, because a trusted address can claim to be anyone.
+
+**Don't expose it to the internet**, even with HTTPS. It has one shared password and no two-factor login. To reach it from outside, use Tailscale. If you use a Cloudflare tunnel, put Cloudflare Access in front of it.
+
+## Commands
+
+| Who | Commands |
+|---|---|
+| Everyone | `/add` `/queue` `/now-playing` |
+| People in the voice channel | `/vote-skip` `/report-broken` |
+| DJ role or Manage Server | `/play` `/pause` `/resume` `/skip` `/remove` `/shuffle` `/playlist` |
+| Manage Server | `/flagged list` `/flagged clear` |
+
+- When the queue runs out, it refills from the loaded playlist, or from the whole library in random order. Requests always play first.
+- `/playlist create` makes a playlist from every video whose path contains some text. `/playlist save` stores the current queue.
+- `/report-broken` skips straight away, without a vote. Flagged videos don't play again until you clear them.
+
+## Before you rely on it
+
+Nothing here has been tested against a live Discord stream. While watching the stream, check that:
+
+- [ ] one video changes to the next without the stream closing
+- [ ] sound and picture stay together, including after a video with no sound
+- [ ] it resumes after a 10-minute `/pause`
+- [ ] `docker compose restart bot` and `docker compose restart web` don't interrupt the stream
+- [ ] `docker compose restart streamer` resumes the same video at the same place
+- [ ] it comes back after you unplug the network for a minute
+- [ ] it runs for 24 hours
+
+## Maintenance
+
+| Task | Command |
+|---|---|
+| Update after changing the code | `docker compose up -d --build` |
+| Get FFmpeg security fixes | `docker compose build --no-cache && docker compose up -d` |
+| See health | `docker compose ps` |
+| Stop | `docker compose down` |
+
+The queue, playlists and flags are kept in `DATA_PATH`, or in the `data` volume if that isn't set. **With the volume, `docker compose down -v` deletes them.**
+
+If streaming stops working after a Discord change, look for a new version of `@dank074/discord-video-stream`. Set it in `package.json`, then update the lockfile and rebuild:
+
+```sh
+docker run --rm -v "$PWD":/app -w /app node:26 npm install --package-lock-only
+docker compose up -d --build
+```
+
+Repeat the checklist above afterwards, because `src/streamer/discord-output.ts` relies on private parts of that library.
+
+## Problems
+
+| Symptom | Cause |
+|---|---|
+| Streamer unhealthy, "user token rejected" | The token was cancelled. Repeat steps 3 to 6 of "Prepare the streaming account", update `.env`, run `docker compose up -d`. |
+| Web page says "WEB_PASSWORD too short" | Set a password of at least 12 characters in `.env`, then `docker compose up -d` |
+| Web container unhealthy, "security settings are wrong" | `docker compose logs web` names the setting. Certificate files must exist under `CERTS_PATH` and be readable by user 1000. |
+| Web page answers "doesn't answer to that host name" | Add the name or address in the browser's address bar to `WEB_ALLOWED_HOSTS` |
+| Playlist folder shows an error on the dashboard | `PLAYLISTS_PATH` must exist and be owned by user 1000: `chown 1000:1000` on it |
+| "nothing to play" in the logs | `MEDIA_PATH` is wrong, the drive isn't mounted, or user 1000 can't read it |
+| "unable to open database" or "readonly database" | `DATA_PATH` must be owned by user 1000: `chown 1000:1000` on it |
+| Streamer keeps restarting | Run `docker compose logs streamer`. It waits longer after each failure, up to 5 minutes. |
+| Choppy video | The CPU can't keep up. Set `x264Preset` to `superfast`, or lower the resolution. |
