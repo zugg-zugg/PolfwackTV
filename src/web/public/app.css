@@ -99,7 +99,7 @@ input[type="text"], input[type="password"], input[type="search"], select {
   background: var(--surface); color: var(--text); min-width: 0;
 }
 input[type="search"] { flex: 1; min-width: 200px; }
-.picker input { width: 100%; }
+.picker input[type="search"] { width: 100%; }
 .check { white-space: nowrap; }
 
 /* ---- lists and tables ---- */
@@ -115,8 +115,9 @@ ol.list > li::before { counter-increment: item; content: counter(item); color: v
 .list > li.selected { font-weight: 600; }
 .video { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .video-title { overflow-wrap: anywhere; }
+.video .badge { align-self: flex-start; }
 .video-path { color: var(--muted); font-size: 0.8rem; overflow-wrap: anywhere; }
-.results { margin-top: 0.5rem; max-height: 420px; overflow-y: auto; }
+.results { margin-top: 0.25rem; max-height: 60vh; overflow-y: auto; }
 table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 0.45rem 0.5rem; border-bottom: 1px solid var(--border); vertical-align: top; }
 th { font-size: 0.8rem; color: var(--muted); font-weight: 600; }
@@ -148,7 +149,15 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .now-title { font-size: 1.2rem; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
 .progress { height: 8px; background: var(--bg); border-radius: 99px; margin: 0.75rem 0 0.25rem; overflow: hidden; border: 1px solid var(--border); }
 .progress-fill { height: 100%; background: var(--series-1); }
-.crumbs { margin-bottom: 0.5rem; }
+.crumbs { margin: 0.5rem 0; }
+.tick { width: 1.1rem; height: 1.1rem; margin: 0; flex: none; accent-color: var(--accent); }
+.tick-all { display: flex; gap: 0.5rem; align-items: center; padding: 0.25rem 0; color: var(--muted); }
+.selection {
+  position: sticky; bottom: 0; display: flex; gap: 0.75rem; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; margin-top: 0.5rem; padding: 0.6rem 0.75rem; background: var(--surface);
+  border: 1px solid var(--accent); border-radius: 8px; box-shadow: 0 -2px 10px rgb(0 0 0 / 0.08);
+}
+.selection[hidden] { display: none; }
 .folder { font-weight: 500; }
 
 /* ---- login ---- */

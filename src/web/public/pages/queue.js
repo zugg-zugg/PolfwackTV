@@ -1,13 +1,24 @@
-import { api, attempt, button, every, fill, h, libraryPicker, videoName } from "../lib.js";
+import { api, attempt, button, every, fill, h, libraryBrowser, toast, videoName } from "../lib.js";
 
 export default {
   title: "Queue",
   render(root) {
     const list = h("div");
-    const picker = libraryPicker([
-      { text: "Add", label: "Add to the queue", run: (v) => change("/api/queue/add", { path: v.path }, `Added ${v.title}`) },
-      { text: "Play now", label: "Play now", run: (v) => change("/api/player", { action: "play", path: v.path }, `Playing ${v.title}`) },
-    ]);
+    const picker = libraryBrowser({
+      rowActions: [
+        { text: "Add", label: "Add to the queue", run: (v) => change("/api/queue/add", { path: v.path }, `Added ${v.title}`) },
+        { text: "Play now", label: "Play now", run: (v) => change("/api/player", { action: "play", path: v.path }, `Playing ${v.title}`) },
+      ],
+      bulkActions: [{
+        text: "Add to the queue",
+        kind: "primary",
+        run: (paths) => attempt(async () => {
+          const r = await api("/api/queue/add", { paths });
+          toast(`Added ${r.added} videos${r.skipped ? `, skipped ${r.skipped} flagged as broken` : ""}.`);
+          await update();
+        }),
+      }],
+    });
     root.append(
       h("div", { class: "page-head" },
         h("h1", {}, "Queue"),

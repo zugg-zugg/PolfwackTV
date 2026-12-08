@@ -1,4 +1,4 @@
-import { api, attempt, button, fill, h, libraryPicker, toast, videoName } from "../lib.js";
+import { api, attempt, button, fill, h, libraryBrowser, toast, videoName } from "../lib.js";
 
 export default {
   title: "Playlists",
@@ -40,6 +40,7 @@ export default {
             h("li", { class: open?.name === p.name ? "selected" : "" },
               h("button", { type: "button", class: "link", onclick: () => openPlaylist(p.name) },
                 p.name, h("span", { class: "muted" }, ` · ${p.size}`)),
+              p.folder !== null ? h("span", { class: "badge", title: `Follows ${p.folder}` }, "folder") : null,
               info.active?.toLowerCase() === p.name.toLowerCase() ? h("span", { class: "badge accent" }, "playing") : null,
             )),
         ),
@@ -114,9 +115,20 @@ export default {
         return fill(editor, h("p", { class: "muted" }, "Choose a playlist, or create one."));
       }
       const p = open;
-      const picker = libraryPicker([
-        { text: "Add", label: "Add to this playlist", run: (v) => edit((items) => items.push(v)) },
-      ], "Search the library to add videos");
+      const following = p.folder !== null;
+      const picker = following ? null : libraryBrowser({
+        placeholder: "Search the library to add videos",
+        rowActions: [{ text: "Add", label: "Add to this playlist", run: (v) => edit((items) => items.push(v)) }],
+        folderActions: [{ text: "Follow", label: "Make this playlist follow the folder", run: (f) => follow(f.path) }],
+        bulkActions: [{
+          text: "Add to this playlist",
+          kind: "primary",
+          run: (paths) => {
+            edit((items) => items.push(...paths.map((path) => ({ path, title: path.slice(path.lastIndexOf("/") + 1).replace(/\.[^.]*$/, "") }))));
+            toast(`Added ${paths.length} videos. Save to keep them.`);
+          },
+        }],
+      });
       fill(editor,
         h("div", { class: "page-head" },
           h("h2", {}, p.name),
@@ -128,6 +140,11 @@ export default {
           ),
         ),
         p.file ? h("p", { class: "muted small" }, `File: ${p.file}`) : null,
+        following
+          ? h("div", { class: "note actions" },
+              h("span", {}, `Follows the folder "${p.folder}". Videos added to or removed from it show up here by themselves.`),
+              button("Stop following", () => follow(null), { label: "Stop following the folder, and keep the current videos as a list you edit by hand" }))
+          : null,
         p.missing > 0
           ? h("p", { class: "note" },
               `${p.missing} ${p.missing === 1 ? "entry" : "entries"} in the file ${p.missing === 1 ? "wasn't" : "weren't"} found in the media library. They are left out here, and are removed from the file if you save changes on this page.`)
@@ -143,15 +160,27 @@ export default {
           : h("ol", { class: "list" }, p.items.map((v, i) =>
               h("li", {},
                 videoName(v),
-                h("div", { class: "actions" },
+                following ? null : h("div", { class: "actions" },
                   button("↑︎", () => edit((items) => items.splice(i - 1, 0, ...items.splice(i, 1))), { label: "Move up", disabled: i === 0 }),
                   button("↓︎", () => edit((items) => items.splice(i + 1, 0, ...items.splice(i, 1))), { label: "Move down", disabled: i === p.items.length - 1 }),
                   button("✕", () => edit((items) => items.splice(i, 1)), { label: "Remove from the playlist", kind: "danger" }),
                 ),
               ))),
-        h("h3", {}, "Add videos"),
+        following ? null : h("h3", {}, "Add videos"),
+        following ? null : h("p", { class: "muted small" }, "Tick videos and folders, then add them all at once. Follow makes the playlist always hold everything in that folder."),
         picker,
       );
+    }
+
+    async function follow(folder) {
+      const name = open.name;
+      if (folder !== null && !confirm(`Replace the videos in "${name}" with everything in "${folder}", and keep it up to date as videos are added there?${open.dirty ? " Your unsaved changes are lost." : ""}`)) return;
+      const done = folder === null ? "Now a list you edit by hand" : `Follows ${folder}`;
+      if (await attempt(() => api("/api/playlists/folder", { name, folder }), done)) {
+        open.dirty = false;
+        await loadList();
+        await openPlaylist(name);
+      }
     }
 
     async function save() {

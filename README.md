@@ -80,7 +80,7 @@ This runs in Unraid's own Docker, without a VM. It needs the **Docker Compose Ma
    DATA_PATH=/mnt/POOL/appdata/discord-streamer/data
    PLAYLISTS_PATH=/mnt/user/appdata/discord-streamer/playlists
    ```
-   `MEDIA_PATH` can be a subfolder, such as `/mnt/user/media/Movies`. For `DATA_PATH`, replace `POOL` with the pool that holds `appdata` (for example `m2cache`). The database must use the pool's path, not `/mnt/user`, which is unreliable for databases. `PLAYLISTS_PATH` can be any share, such as `/mnt/user/media/playlists`, if you want to open the playlists from your PC.
+   Point `MEDIA_PATH` at the whole share, then choose which folders in it make up the library on the web page's **Settings** page. For `DATA_PATH`, replace `POOL` with the pool that holds `appdata` (for example `m2cache`). The database must use the pool's path, not `/mnt/user`, which is unreliable for databases. `PLAYLISTS_PATH` can be any share, such as `/mnt/user/media/playlists`, if you want to open the playlists from your PC.
 
 3. **Build and start it** from the same terminal, with the commands in step 4.
 
@@ -98,14 +98,21 @@ Open `http://<server>:8095` and log in with `WEB_PASSWORD`. It has these pages:
 |---|---|
 | Dashboard | What's playing, pause, resume and skip, viewers, and whether the streamer and bot are up |
 | Queue | Reorder, remove, play now, shuffle, and add from the library |
-| Playlists | Create, edit, rename, delete and play playlists. Import and download M3U files. |
+| Playlists | Create, edit, rename, delete and play playlists. Add videos by browsing folders. Import and download M3U files. |
 | Library | Browse folders and search, then play, queue or add to a playlist. Rescan the media folder. |
 | Flagged | Broken videos, with unblock and clear |
 | History | Every video played in the last 180 days, and how it ended |
 | Metrics | Uptime, plays, failures, restarts, hours streamed per day, and most played |
 | Logs | Log history of all three services, with filters and search |
+| Settings | Choose which folders in the media folder make up the library |
 
 **Keep it private.** By default it is plain HTTP with one password, meant for your home network and Tailscale. See [Securing the web page](#securing-the-web-page) to add HTTPS.
+
+**Library folders.** On the Settings page, browse `MEDIA_PATH` and add the folders that hold your videos, such as `Movies` and `TV`. Only those folders are used, by the stream, search, `/add` and the whole-library shuffle. With none chosen, everything in `MEDIA_PATH` is used. If a chosen folder's drive isn't mounted, its videos are left out until it is back, and the page shows it as unreadable.
+
+**Picking videos.** The Library, Queue and Playlists pages browse the library folder by folder. Tick videos and whole folders, even across several folders, then queue them or add them to a playlist in one go. A ticked folder includes its subfolders, in name order.
+
+**Playlists that follow a folder.** Use **New playlist** next to a folder on the Library page, or **Follow** next to a folder in the playlist editor. That playlist always holds everything in the folder, so new episodes join it by themselves within 5 minutes. It can't be edited by hand meanwhile, and its playlist file is rewritten rather than read. **Stop following** turns it back into a normal list that keeps its videos.
 
 **Playlist files.** Every playlist is also kept as an `.m3u8` file in `PLAYLISTS_PATH`, which VLC and similar players can open. It works both ways, within 15 seconds:
 - A playlist changed on the web page or in Discord rewrites its file.
@@ -201,6 +208,7 @@ Repeat the checklist above afterwards, because `src/streamer/discord-output.ts` 
 | Web container unhealthy, "security settings are wrong" | `docker compose logs web` names the setting. Certificate files must exist under `CERTS_PATH` and be readable by user 1000. |
 | Web page answers "doesn't answer to that host name" | Add the name or address in the browser's address bar to `WEB_ALLOWED_HOSTS` |
 | Playlist folder shows an error on the dashboard | `PLAYLISTS_PATH` must exist and be owned by user 1000: `chown 1000:1000` on it |
+| Changed `MEDIA_PATH`, and playlists or the queue now point at missing videos | Their paths are relative to `MEDIA_PATH`. Moving it up a level, say from `/mnt/user/media/Movies` to `/mnt/user/media`, turns `Alien.mkv` into `Movies/Alien.mkv`. Re-import the playlists' M3U files, which match by file name, or recreate them. |
 | "nothing to play" in the logs | `MEDIA_PATH` is wrong, the drive isn't mounted, or user 1000 can't read it |
 | "unable to open database" or "readonly database" | `DATA_PATH` must be owned by user 1000: `chown 1000:1000` on it |
 | Streamer keeps restarting | Run `docker compose logs streamer`. It waits longer after each failure, up to 5 minutes. |

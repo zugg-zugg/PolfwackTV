@@ -83,7 +83,10 @@ export class PlaylistSync {
         try {
           const p = playlists.get(k);
           const tombstone = tombstones.get(k);
-          if (!p && tombstone && file.mtime <= tombstone.at) {
+          // Delete the file if nobody touched it since it last matched the playlist.
+          // Comparing clocks alone isn't enough: a file's time can be a little ahead.
+          const untouched = file.mtime === tombstone?.fileMtime || Math.floor(file.mtime) <= (tombstone?.at ?? -1);
+          if (!p && tombstone && untouched) {
             await rm(join(this.#d.dir, file.fileName), { force: true });
             store.clearTombstone(tombstone.name);
             log.info({ file: file.fileName }, "playlist deleted, removed its file");
@@ -148,6 +151,15 @@ export class PlaylistSync {
     const fileChanged =
       p.fileMtime === null || p.fileName !== file.fileName || file.mtime !== p.fileMtime;
     const dbChanged = p.syncedAt !== p.updatedAt;
+    if (p.folder !== null) {
+      // The folder decides what this playlist holds, so the file only mirrors it.
+      if (fileChanged && !dbChanged) {
+        this.#warnOnce(`folder:${p.name}:${file.mtime}`, { playlist: p.name },
+          "this playlist follows a folder: its file was rewritten, not imported");
+      }
+      if (fileChanged || dbChanged) await this.#export(p, file.fileName);
+      return;
+    }
     if (fileChanged && (!dbChanged || file.mtime > p.updatedAt)) {
       if (dbChanged) {
         this.#d.log.warn({ playlist: p.name }, "playlist changed in both places: the file was newer");

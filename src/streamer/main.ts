@@ -80,7 +80,7 @@ let reported = 0;
 let lastStatus = "";
 const player = new Player({
   store,
-  library: new Library(mediaDir()),
+  library: new Library(mediaDir(), () => store.libraryRoots()),
   output,
   log,
   probe,

@@ -239,6 +239,47 @@ test("a database from the first version is upgraded in place", (t) => {
   assert.equal(s.playlistInfo()[0]!.syncedAt, null);
   s.advance(7, "finished");
   assert.deepEqual(s.history(5).map((h) => h.path), ["next.mkv"]);
+  assert.equal(s.playlistInfo()[0]!.folder, null);
+  assert.deepEqual(s.libraryRoots(), []);
   s.close();
   new Store(file).close(); // opening again runs no upgrade twice
+});
+
+test("remembers the library folders", () => {
+  const s = memoryStore();
+  s.setLibraryRoots(["TV", "Movies", "TV"]);
+  assert.deepEqual(s.libraryRoots(), ["Movies", "TV"]);
+  s.setLibraryRoots([]);
+  assert.deepEqual(s.libraryRoots(), []);
+});
+
+test("a playlist that follows a folder keeps up with it", () => {
+  const s = memoryStore();
+  let files = ["TV/Show/E1.mkv", "TV/Show/E2.mkv", "Movies/Heat.mkv"];
+  s.createPlaylist("Show", ["TV/Show/E1.mkv"], 0, "TV/Show");
+  s.createPlaylist("Mine", ["Movies/Heat.mkv"]);
+  assert.deepEqual(s.refreshFolderPlaylists(files), ["Show"]);
+  assert.deepEqual(s.playlistItems("Show"), ["TV/Show/E1.mkv", "TV/Show/E2.mkv"]);
+  const before = s.playlistInfo();
+  assert.deepEqual(s.refreshFolderPlaylists(files), [], "no change, no new version");
+  assert.deepEqual(s.playlistInfo(), before);
+
+  files = ["Movies/Heat.mkv"];
+  assert.deepEqual(s.refreshFolderPlaylists(files), [], "an empty folder is probably an unmounted drive");
+  assert.equal(s.playlistItems("Show").length, 2);
+
+  assert.equal(s.renamePlaylist("Show", "The show"), true);
+  assert.equal(s.playlistInfo().find((p) => p.name === "The show")!.folder, "TV/Show");
+
+  s.setPlaylistFolder("The show", null, files);
+  assert.equal(s.playlistItems("The show").length, 2, "stopping keeps the videos");
+  assert.deepEqual(s.refreshFolderPlaylists(["TV/Show/E3.mkv"]), []);
+
+  assert.equal(s.setPlaylistFolder("Mine", "TV", ["TV/a.mkv", "TV/b/c.mkv", "X.mkv"]), true);
+  assert.deepEqual(s.playlistItems("Mine"), ["TV/a.mkv", "TV/b/c.mkv"]);
+  assert.equal(s.setPlaylistFolder("Nope", "TV", []), false);
+
+  s.enqueue("X.mkv", "u");
+  s.savePlaylist("Mine");
+  assert.equal(s.playlistInfo().find((p) => p.name === "Mine")!.folder, null, "saving over it makes a fixed list");
 });

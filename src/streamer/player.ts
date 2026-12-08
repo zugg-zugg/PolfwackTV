@@ -127,20 +127,27 @@ export class Player {
 
   async #refill({ playlist }: PlayerState): Promise<void> {
     const { store, library, log } = this.#d;
-    if (playlist !== null && store.refill(store.playlistItems(playlist), playlist) > 0) return;
+    let scanned: string[];
     try {
-      const current = store.player().path;
-      const files = (await library.scan()).filter((f) => !store.isBlocked(f));
-      const others = files.filter((f) => f !== current);
-      const pool = others.length > 0 ? others : files;
-      for (let i = pool.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [pool[i], pool[j]] = [pool[j]!, pool[i]!];
-      }
-      store.refill(pool.slice(0, REFILL_SIZE), playlist);
+      // A fresh scan lets playlists that follow a folder pick up new videos.
+      scanned = await library.scan();
+      store.refreshFolderPlaylists(scanned);
     } catch (error) {
       log.error({ err: error }, "could not read the media folder");
+      // A playlist can still play from what it already holds.
+      if (playlist !== null) store.refill(store.playlistItems(playlist), playlist);
+      return;
     }
+    if (playlist !== null && store.refill(store.playlistItems(playlist), playlist) > 0) return;
+    const current = store.player().path;
+    const files = scanned.filter((f) => !store.isBlocked(f));
+    const others = files.filter((f) => f !== current);
+    const pool = others.length > 0 ? others : files;
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [pool[i], pool[j]] = [pool[j]!, pool[i]!];
+    }
+    store.refill(pool.slice(0, REFILL_SIZE), playlist);
   }
 
   /** Black, silent picture, so people who join now still see a live stream. */
