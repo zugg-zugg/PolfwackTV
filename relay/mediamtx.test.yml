@@ -1,0 +1,45 @@
+# TEST ONLY, before the watch portal exists. Use it with RELAY_CONFIG=mediamtx.test.yml
+# in .env, then switch back. See "Test it" in README.md.
+logLevel: info
+logDestinations: [stdout]
+
+authMethod: internal
+authInternalUsers:
+  # The streamer: only from your tailnet, no password.
+  - user: any
+    pass:
+    ips: ["100.64.0.0/10"]
+    permissions:
+      - action: publish
+        path: live
+  # You, watching the test. Replace the password before starting.
+  - user: viewer
+    pass: CHANGE-ME-BEFORE-TESTING
+    ips: []
+    permissions:
+      - action: read
+        path: live
+
+api: false
+metrics: false
+pprof: false
+playback: false
+rtsp: false
+rtmp: false
+webrtc: false
+moq: false
+
+srt: true
+
+hls: true
+hlsAddress: 127.0.0.1:8888
+hlsAllowOrigins: ["*"]
+hlsTrustedProxies: ["127.0.0.1"]
+hlsAlwaysRemux: true
+hlsVariant: fmp4
+hlsSegmentCount: 7
+hlsSegmentDuration: 2s
+
+paths:
+  live:
+    source: publisher

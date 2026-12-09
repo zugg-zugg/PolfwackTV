@@ -24,31 +24,47 @@ The slash commands, the admin web page, playlists, library folders and flagging 
 ## Architecture
 
 ```
-            Discord (slash commands)                  Viewers' browsers
-                     │                                       │ HTTPS
-                ┌────▼────┐                           ┌──────▼──────┐
-                │   bot   │                           │   portal    │  ← the only public part
-                └────┬────┘                           └──┬───────┬──┘
-                     │        shared SQLite (/data)      │       │ reads segments
-  admin page ──► ┌───▼───────────────────────────────────▼─┐  ┌──▼───────────┐
-  (private)      │ web          streamer ──ffmpeg──────────┼─►│ /hls (tmpfs) │
-                 └─────────────────────────────────────────┘  └──────────────┘
+ UNRAID                                                        VPS (next to AzuraCast)
+ Discord ─► bot ─┐                                         ┌──────────────────────────────┐
+                 ├─ shared SQLite                          │ MediaMTX ──► Caddy :8443     │
+ admin ──► web ──┤                    SRT over Tailscale   │    ▲  checks viewer tokens   │
+ (private)       ├─ streamer ──ffmpeg─────────────────────►│    │                         │
+                 └─ portal ◄── watch.polfwack.com          └────┼─────────────────────────┘
+                      │        (Cloudflare tunnel)              │
+                      └─ signs viewer tokens, publishes its public key (JWKS) ─┘
+
+ Viewer: opens watch.polfwack.com, logs in with Discord, the page plays
+         https://relay.polfwack.com:8443/live/index.m3u8 with their token.
 ```
 
-There are four containers, all built from the same image.
+There are four containers on Unraid, all built from the same image, plus the relay on the VPS (`relay/`, already written, see `relay/README.md`).
+
+**Delivery** is a setting, `STREAM_DELIVERY`:
+- `relay` (default): one stream goes to the VPS, which serves every viewer. Your home upload carries one stream.
+- `local`: the fallback if the VPS is down or not set up. The streamer writes HLS to a small in-memory volume and the portal serves it from Unraid. Every viewer then uses your home upload.
 
 **streamer**
 - It no longer connects to Discord.
-- `DiscordOutput` is replaced by an `HlsOutput` behind the existing `Output` interface in `src/streamer/output.ts`. The queue, failure handling, flagging and position reporting in `player.ts` stay the same.
-- ffmpeg encodes each video in real time (`-re`) to H.264 and AAC, written as HLS: 2-second segments, a 10-segment live playlist and old segments deleted.
-- Each new video continues the same playlist with a discontinuity marker, so viewers' players carry straight on. The black slate shown between videos and while paused works the same way.
-- Segments go to a small in-memory volume (`tmpfs`, about 64 MB), shared read-only with the portal. Nothing is written to the array.
+- `DiscordOutput` is replaced behind the existing `Output` interface in `src/streamer/output.ts`. The queue, failure handling, flagging and position reporting in `player.ts` stay the same.
+- ffmpeg encodes each video in real time to H.264 and AAC, with a keyframe every 2 seconds.
+- **One connection across videos.** A new ffmpeg per video, each with its own connection, would make the relay end and restart the stream at every change, and viewers' players would stall. So a long-running output process keeps the SRT connection to `srt://<VPS Tailscale IP>:8890` open. Each video's encoder feeds it, and so does the black slate between videos and while paused. The timestamps continue across sources.
+- The streamer signs its own publish token with the portal's key, which both read from `/data`. The relay accepts the stream only with that token and only over Tailscale.
+- With `STREAM_DELIVERY=local`, the same output writes HLS files instead.
+
+**relay (VPS, `relay/`)**
+- **MediaMTX 1.22.1:** takes the SRT stream on the VPS's Tailscale address only, and serves HLS on localhost.
+  - Every request needs a token signed by the portal. It checks tokens against the portal's public key at `https://watch.polfwack.com/.well-known/jwks.json`.
+  - Every other protocol is turned off. RTSP's ports would clash with AzuraCast.
+- **Caddy 2.11.9:** HTTPS on port 8443, with the certificate obtained through Cloudflare's DNS API, because AzuraCast holds 80 and 443. It passes on only `/live/*`.
+- **Host networking:** so ufw controls the ports. Docker's published ports would skip ufw.
 
 **portal (new, `src/portal/`)**
 - Login: Discord OAuth2 with the scopes `identify` and `guilds.members.read`. That is read-only: the portal sees the viewer's name and their roles in your server, nothing else. It never holds the bot token.
 - Access: the viewer must be a member of `GUILD_ID` and hold `WATCHER_ROLE_ID`. Roles are checked again every 10 minutes using the stored refresh token, so removing the role ends access within 10 minutes.
 - Sessions: they use the same design as the admin page: a random ID in a database table, and an `HttpOnly; Secure; SameSite=Lax` cookie. `Lax` is needed because the login returns from discord.com. The OAuth `state` is checked to block login forgery.
-- Video access: the playlist and every segment require a valid session. A copied stream link does not work without the viewer's cookie.
+- Video access: the portal gives each signed-in viewer a token that is good for 5 minutes and lets them read `live` and nothing else. The page renews it while the viewer still holds the role. The relay checks it on every request, so a copied link stops working within minutes.
+  - The portal's signing key is generated on first start and kept in `/data`. Only its public half is published.
+  - The player sends the token as an `Authorization: Bearer` header. Before building on that, I'll check that the relay allows that header from the portal's address (CORS). If it doesn't, the token goes in the URL instead.
 - Page contents:
   - the video player
   - now playing, with a progress bar
@@ -56,7 +72,7 @@ There are four containers, all built from the same image.
   - a viewer count
   - a **Vote to skip** button
   - nothing else that changes the stream
-- Player: Safari plays HLS natively. Other browsers use `hls.js`, a maintained library, pinned and served from the portal itself, so there is no CDN.
+- Player: `hls.js` in every browser, because Safari's built-in player can't send the token header. It's a maintained library, pinned and served from the portal itself, so there is no CDN. iPhones use it through Managed Media Source, in iOS 17.1 and later.
 - Security:
   - It reuses `security.ts`: HTTPS or trusted proxies, allowed host names, HSTS, a strict content security policy, and rate limits on login.
   - Its own port: `PORTAL_PORT`, default 8096.
@@ -99,8 +115,9 @@ Portal viewers are logged in with Discord, so a vote from the portal button and 
 | Area | Items |
 |---|---|
 | Dependencies | `hls.js`, pinned and only served to browsers. No server-side dependencies. |
-| Environment (`.env`) | `PORTAL_PORT`<br>`PORTAL_PUBLIC_URL`, for example `https://watch.example.com`, used for the OAuth redirect<br>`DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET`, from your existing app<br>`WATCHER_ROLE_ID`<br>`CONTROL_CHANNEL_ID`<br>the portal's copies of the HTTPS, proxy and allowed-host settings (`PORTAL_TLS_CERT` and so on) |
+| Environment (`.env`) | `PORTAL_PORT`<br>`PORTAL_PUBLIC_URL`, `https://watch.polfwack.com`, used for the OAuth redirect<br>`STREAM_DELIVERY` (`relay` or `local`) and `RELAY_SRT_URL` (`srt://<VPS Tailscale IP>:8890`)<br>`DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET`, from your existing app<br>`WATCHER_ROLE_ID`<br>`CONTROL_CHANNEL_ID`<br>the portal's copies of the HTTPS, proxy and allowed-host settings (`PORTAL_TLS_CERT` and so on) |
 | `config.json` | `portal.viewerTimeoutS`, default 60<br>The existing `video` settings now control the HLS encode. The default bitrate goes down to 2500 kbps. |
+| Files in `/data` | `portal-signing-key.pem`, created on first start: signs viewer and streamer tokens |
 | Database | `portal_sessions` (Discord user ID, name, encrypted refresh token, last role check, last seen)<br>`portal_viewers`, a view of sessions seen recently |
 
 Refresh tokens are encrypted with AES-GCM using a key derived from `DISCORD_CLIENT_SECRET`, so a copied database file alone doesn't give access to anyone's Discord.
@@ -108,18 +125,15 @@ Refresh tokens are encrypted with AES-GCM using a key derived from `DISCORD_CLIE
 ## Things to know before choosing this
 
 - **Delay:** viewers are about 6–10 seconds behind live, which is normal for HLS. Skips and votes show up on the portal after that delay.
-- **Your upload:** every viewer pulls the video from your Unraid, about 2.7 Mbps each at the default settings. 10 viewers is about 27 Mbps up. Lower `video.bitrateKbps` if needed.
-- **Making it public:** viewers outside your home need to reach the portal over HTTPS. Two options:
-  - **Cloudflare tunnel:** simplest for you. Read Cloudflare's terms on serving video through it first: they have limited video on non-Stream plans before.
-  - **A port forward on OPNsense** to the portal, with a certificate (for example from Let's Encrypt) and the HTTPS settings above.
-
-  Tailscale Funnel also works for small groups.
+- **Bandwidth:** with the relay, your home upload carries one stream of about 2.7 Mbps. The VPS's 500 Mbps carries about 150 viewers at once, after leaving room for AzuraCast, and its traffic is unlimited. With `local`, every viewer uses your home upload instead.
+- **Making it public:** the portal page goes through your Cloudflare tunnel at `watch.polfwack.com`. It's only a small page, so no video goes through Cloudflare. The video comes from `relay.polfwack.com:8443`, a DNS-only record pointing at the VPS.
+- **Ports:** some strict networks (workplaces, some public Wi-Fi) block ports other than 443, so `:8443` won't load there. That's the cost of sharing the VPS with AzuraCast.
 - **Discord setup:** in the Developer Portal, open your existing app, go to OAuth2, add `PORTAL_PUBLIC_URL/auth/callback` as a redirect, and copy the client secret into `.env`. The bot's privileged intents are still not needed.
 
 ## Order of work, on this branch
 
-1. `HlsOutput` and the streamer changes, with tests that run ffmpeg on sample files and check that the playlist continues across videos and the slate.
-2. Portal: OAuth login, role checks, sessions, and protected segment serving, with tests using a fake Discord API.
+1. The streamer's output: one SRT connection kept open across videos and the slate (`relay`), or HLS files (`local`). Tested with ffmpeg on sample files against a local MediaMTX, including the change from one video to the next.
+2. Portal: OAuth login, role checks, sessions, the signing key, its public key (JWKS) and viewer tokens, with tests using a fake Discord API. Checked against a local MediaMTX with the relay's config, including CORS.
 3. Portal page: player, now playing, up next, and the vote button. Checked in a headless browser.
 4. Bot: control channel, audience counting and shared votes, with tests.
 5. Remove the Go Live code and dependencies. Update compose, `.env.example`, README and ARCHITECTURE.
@@ -129,5 +143,5 @@ Refresh tokens are encrypted with AES-GCM using a key derived from `DISCORD_CLIE
 
 1. Add the OAuth redirect and client secret in the Developer Portal, and create or pick the watcher role.
 2. Fill in the new `.env` lines and remove `STREAMER_USER_TOKEN`.
-3. Set up the public address (tunnel or port forward).
+3. Set up the relay with `relay/README.md` (you can do this now), and add `watch.polfwack.com` to the Cloudflare tunnel, pointing at the portal.
 4. Run `docker compose up -d --build`, open the portal link, and log in with an account that has the role.

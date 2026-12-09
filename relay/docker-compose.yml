@@ -1,0 +1,45 @@
+# The relay on the VPS: takes one stream from the Unraid streamer over Tailscale
+# and serves it to signed-in viewers over HTTPS. See relay/README.md.
+name: polfwack-relay
+
+services:
+  mediamtx:
+    image: bluenviron/mediamtx:1.22.1
+    command: ["/config/mediamtx.yml"]
+    # Host networking, so ufw applies (Docker's published ports would skip it)
+    # and the stream input can listen on the Tailscale address only.
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      MTX_SRTADDRESS: "${TAILSCALE_IP:?set TAILSCALE_IP in .env}:8890"
+    volumes:
+      - ./${RELAY_CONFIG:-mediamtx.yml}:/config/mediamtx.yml:ro
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  caddy:
+    build:
+      context: .
+      dockerfile: Dockerfile.caddy
+    image: polfwack-relay-caddy
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      CF_API_TOKEN: "${CF_API_TOKEN:?set CF_API_TOKEN in .env}"
+      RELAY_HOST: "${RELAY_HOST:-relay.polfwack.com}"
+      RELAY_PORT: "${RELAY_PORT:-8443}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  caddy_data:
+  caddy_config:
