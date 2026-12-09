@@ -151,7 +151,7 @@ async function start(t: TestContext) {
     } catch {
       json = undefined;
     }
-    return { status: res.status, location: res.headers.get("location"), cookies: res.headers.getSetCookie(), json, headers: res.headers };
+    return { status: res.status, location: res.headers.get("location"), cookies: res.headers.getSetCookie(), json, text, headers: res.headers };
   }
 
   /** Logs a user in through the whole flow and returns their session cookie. */
@@ -346,4 +346,20 @@ test("pages carry a strict policy that allows only the relay for video", async (
   assert.equal(page.headers.get("x-frame-options"), "DENY");
   assert.equal((await call("/vendor/hls.min.js")).status, 200);
   assert.equal((await call("/../package.json")).status, 404);
+});
+
+test("every file the watch page refers to is served", async (t) => {
+  const { call } = await start(t);
+  const paths = new Set<string>();
+  for (const file of ["/", "/app.js", "/tv.js", "/help.js", "/portal.css"]) {
+    const body = (await call(file)).text;
+    for (const m of body.matchAll(/["'(]\.?(\/(?:img|vendor)\/[\w.-]+|\/[\w-]+\.(?:js|css))["')]/g)) paths.add(m[1]!);
+    for (const m of body.matchAll(/from "\.\/([\w-]+\.js)"/g)) paths.add(`/${m[1]}`);
+    for (const m of body.matchAll(/url\("(img\/[\w.-]+)"\)/g)) paths.add(`/${m[1]}`);
+  }
+  // The logos are added by the owner; the page falls back to a placeholder without them.
+  paths.delete("/img/PWTV.png");
+  paths.delete("/img/PWTV-XMAS.png");
+  assert.ok(paths.size > 15, `found only ${[...paths].join(" ")}`);
+  for (const path of paths) assert.equal((await call(path)).status, 200, path);
 });

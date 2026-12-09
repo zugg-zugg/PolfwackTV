@@ -1,0 +1,132 @@
+// PolfOS system sounds, made in the browser with the Web Audio API. No sound files:
+// every tune here is original. Browsers allow sound only after a click or key press,
+// so unlock() runs from one.
+
+let ctx;
+let master;
+let enabled = localStorage.getItem("pwtv.sound") !== "off";
+
+export const soundOn = () => enabled;
+export function setSound(on) {
+  enabled = on;
+  localStorage.setItem("pwtv.sound", on ? "on" : "off");
+}
+
+/** Call from a click handler. */
+export function unlock() {
+  if (!ctx) {
+    const Ctx = window.AudioContext ?? window.webkitAudioContext;
+    if (!Ctx) return;
+    ctx = new Ctx();
+    master = ctx.createGain();
+    master.gain.value = 0.35;
+    // A short echo gives the chimes some room, like the speakers of the time.
+    const delay = ctx.createDelay();
+    delay.delayTime.value = 0.23;
+    const feedback = ctx.createGain();
+    feedback.gain.value = 0.28;
+    const wet = ctx.createGain();
+    wet.gain.value = 0.35;
+    master.connect(ctx.destination);
+    master.connect(delay);
+    delay.connect(feedback);
+    feedback.connect(delay);
+    delay.connect(wet);
+    wet.connect(ctx.destination);
+  }
+  if (ctx.state === "suspended") void ctx.resume();
+}
+
+function note(freq, at, length, { type = "sine", volume = 0.5, attack = 0.02, detune = 0 } = {}) {
+  const t = ctx.currentTime + at;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = type;
+  osc.frequency.value = freq;
+  osc.detune.value = detune;
+  gain.gain.setValueAtTime(0.0001, t);
+  gain.gain.exponentialRampToValueAtTime(volume, t + attack);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + length);
+  osc.connect(gain);
+  gain.connect(master);
+  osc.start(t);
+  osc.stop(t + length + 0.05);
+}
+
+function swell(at, length, volume) {
+  const t = ctx.currentTime + at;
+  const buffer = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * length), ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  const src = ctx.createBufferSource();
+  src.buffer = buffer;
+  const filter = ctx.createBiquadFilter();
+  filter.type = "bandpass";
+  filter.frequency.setValueAtTime(400, t);
+  filter.frequency.exponentialRampToValueAtTime(3200, t + length);
+  filter.Q.value = 0.8;
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.0001, t);
+  gain.gain.exponentialRampToValueAtTime(volume, t + length * 0.6);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + length);
+  src.connect(filter);
+  filter.connect(gain);
+  gain.connect(master);
+  src.start(t);
+}
+
+function play(fn) {
+  if (!enabled) return;
+  unlock();
+  if (ctx) fn();
+}
+
+/** The log-on chime: a warm swell, then a rising chord that rings out. */
+export const startup = () =>
+  play(() => {
+    swell(0, 1.1, 0.08);
+    // A flat major chord with an added ninth, rolled upwards.
+    const notes = [207.65, 311.13, 415.3, 523.25, 622.25, 932.33];
+    notes.forEach((f, i) => {
+      const at = 0.35 + i * 0.13;
+      note(f, at, 2.8 - i * 0.2, { type: "triangle", volume: 0.22, attack: 0.05 });
+      note(f * 2, at, 1.8 - i * 0.15, { type: "sine", volume: 0.07, attack: 0.04, detune: 6 });
+    });
+    // A soft bell on top to finish.
+    note(1244.51, 1.3, 2.2, { volume: 0.06, attack: 0.01 });
+  });
+
+export const logoff = () =>
+  play(() => {
+    [932.33, 622.25, 415.3, 311.13].forEach((f, i) =>
+      note(f, i * 0.12, 1.4, { type: "triangle", volume: 0.18, attack: 0.03 }),
+    );
+  });
+
+export const click = () => play(() => note(1800, 0, 0.04, { type: "square", volume: 0.04, attack: 0.002 }));
+
+export const open = () =>
+  play(() => {
+    note(660, 0, 0.12, { type: "triangle", volume: 0.12 });
+    note(990, 0.06, 0.16, { type: "triangle", volume: 0.1 });
+  });
+
+export const minimize = () =>
+  play(() => {
+    note(880, 0, 0.1, { type: "triangle", volume: 0.1 });
+    note(587, 0.05, 0.14, { type: "triangle", volume: 0.09 });
+  });
+
+export const close = () => play(() => note(440, 0, 0.16, { type: "triangle", volume: 0.12 }));
+
+export const notify = () =>
+  play(() => {
+    note(784, 0, 0.5, { volume: 0.14, attack: 0.005 });
+    note(1175, 0.11, 0.6, { volume: 0.12, attack: 0.005 });
+  });
+
+export const error = () =>
+  play(() => {
+    note(523, 0, 0.35, { type: "triangle", volume: 0.16, attack: 0.005 });
+    note(392, 0.14, 0.45, { type: "triangle", volume: 0.16, attack: 0.005 });
+  });
