@@ -12,7 +12,7 @@ import type { Settings } from "../core/config.ts";
 import { fileId, type Library, title } from "../core/library.ts";
 import type { Log } from "../core/log.ts";
 import { type EndReason, type PlayerState, type Store, WEB_USER } from "../core/store.ts";
-import { tally } from "../core/votes.ts";
+import { audience, tally } from "../core/votes.ts";
 
 export interface BotDeps {
   store: Store;
@@ -20,6 +20,8 @@ export interface BotDeps {
   settings: Settings;
   log: Log;
   voiceChannelId: string;
+  /** Commands that need someone watching also work here, for people who aren't. Empty = none. */
+  controlChannelId: string;
   /** Members with this role get the DJ commands. Empty = only people with Manage Server. */
   djRoleId: string;
 }
@@ -38,6 +40,13 @@ const playlistName = (o: SlashCommandStringOption) =>
   o.setName("name").setDescription("Playlist name").setMaxLength(50).setRequired(true);
 const command = (name: string, description: string) =>
   new SlashCommandBuilder().setName(name).setDescription(description);
+
+/** For the portal's Help window: who can use what. */
+export const ACCESS = {
+  dj: ["play", "pause", "resume", "skip", "remove", "shuffle", "playlist"],
+  watchersOnly: ["vote-skip", "report-broken"],
+  manageServer: ["flagged"],
+};
 
 export const definitions = [
   command("play", "Play a video now, or resume if no file is given").addStringOption(file),
@@ -97,8 +106,8 @@ export const definitions = [
 ].map((c) => c.toJSON());
 
 /** Commands not listed here are open to everyone. */
-const DJ = new Set("play pause resume skip remove shuffle playlist".split(" "));
-const LISTENERS_ONLY = new Set(["vote-skip", "report-broken"]);
+const DJ = new Set(ACCESS.dj);
+const WATCHERS_ONLY = new Set(ACCESS.watchersOnly);
 
 export async function handleCommand(i: Command, deps: BotDeps): Promise<void> {
   try {
@@ -112,13 +121,16 @@ export async function handleCommand(i: Command, deps: BotDeps): Promise<void> {
   }
 }
 
-function checkAccess(i: Command, { djRoleId, voiceChannelId }: BotDeps): void {
+function checkAccess(i: Command, deps: BotDeps): void {
+  const { djRoleId, voiceChannelId } = deps;
   const manager = i.memberPermissions.has(PermissionFlagsBits.ManageGuild);
   if (i.commandName === "flagged" && !manager) throw new UserError("You need Manage Server.");
   if (DJ.has(i.commandName) && !manager && !(djRoleId && i.member.roles.cache.has(djRoleId)))
     throw new UserError("Only DJs can do that. You can use /vote-skip and /add.");
-  if (LISTENERS_ONLY.has(i.commandName) && i.member.voice.channelId !== voiceChannelId)
-    throw new UserError(`Join <#${voiceChannelId}> first.`);
+  if (WATCHERS_ONLY.has(i.commandName) && !fromControlChannel(i, deps) && !watching(i, deps)) {
+    const where = deps.controlChannelId ? ` or use <#${deps.controlChannelId}>` : "";
+    throw new UserError(`Watch on the portal, join <#${voiceChannelId}>${where} first.`);
+  }
 }
 
 function run(i: Command, deps: BotDeps): string {
@@ -147,10 +159,10 @@ function run(i: Command, deps: BotDeps): string {
       return skip(store, current(store));
     case "vote-skip": {
       const now = current(store);
-      const voters = store.vote(now.playId, user);
+      const voters = store.vote(now.playId, user, fromControlChannel(i, deps));
       if (!voters) throw new UserError("That video just ended.");
-      const listeners = listenerIds(i.guild, deps);
-      const { votes, needed, passed } = tally(voters, listeners, deps.settings.voteSkipRatio);
+      const watchers = audience(store, Date.now(), listenerIds(i.guild, deps));
+      const { votes, needed, passed } = tally(voters, watchers, deps.settings.voteSkipRatio);
       return passed
         ? `Vote passed. ${skip(store, now, "vote")}`
         : `${votes} of ${needed} votes to skip.`;
@@ -265,16 +277,19 @@ export async function handleAutocomplete(i: AutocompleteInteraction, deps: BotDe
   await i.respond(choices.slice(0, 25));
 }
 
-/** People watching: everyone in the channel except bots and the streaming account. */
-export function listenerIds(
-  guild: Guild,
-  { store, voiceChannelId }: Pick<BotDeps, "store" | "voiceChannelId">,
-): string[] {
-  const streamer = store.streamer().userId;
+/** People in the voice channel, leaving out bots. */
+export function listenerIds(guild: Guild, { voiceChannelId }: Pick<BotDeps, "voiceChannelId">): string[] {
   return guild.voiceStates.cache
-    .filter((v) => v.channelId === voiceChannelId && v.id !== streamer && !v.member?.user.bot)
+    .filter((v) => v.channelId === voiceChannelId && !v.member?.user.bot)
     .map((v) => v.id);
 }
+
+const fromControlChannel = (i: Command, { controlChannelId }: BotDeps) =>
+  controlChannelId !== "" && i.channelId === controlChannelId;
+
+/** In the voice channel, or watching on the portal. */
+const watching = (i: Command, deps: BotDeps) =>
+  audience(deps.store, Date.now(), listenerIds(i.guild, deps)).includes(i.user.id);
 
 function current(store: Store): PlayerState & { path: string } {
   const now = store.player();
