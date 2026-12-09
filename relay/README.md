@@ -167,6 +167,7 @@ Versions are pinned in `docker-compose.yml` and `Dockerfile.caddy`, so nothing c
 |---|---|
 | Caddy: `timed out waiting for record to fully propagate` or `Invalid request headers` | Check the token's permissions and zone (step 3). If you set the IP filter, it must be the VPS's public IP. Then run `docker compose restart caddy`. |
 | MediaMTX restarts with `bind: cannot assign requested address` | Tailscale isn't up yet, for example just after a reboot. It retries by itself. If it keeps happening, check `tailscale ip -4` matches `TAILSCALE_IP`. |
-| The Unraid test says `Connection setup failure` | Check `tailscale ping` from Unraid (step 1), and the ufw rule for 8890 (step 2). |
+| The relay logs `too many reordered frames` | The sender used B-frames. Add `-bf 0` to its ffmpeg command. The streamer never uses them. |
+| The Unraid test says `Connection setup failure` or `Input/output error` | Use the VPS's Tailscale address (`100.…`), not its public IP. Then check `tailscale ping` from Unraid (step 1) and the ufw rule for 8890 (step 2). |
 | The browser can't connect to port 8443 | The DNS record must be grey (DNS only), and `ufw status` must list 8443/tcp. Your provider may also have a firewall in its control panel. |
 | AzuraCast stops working | It shouldn't, since nothing here uses its ports. Run `docker compose down` here, then tell me what you see. |
