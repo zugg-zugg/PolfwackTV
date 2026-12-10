@@ -10,9 +10,11 @@
 
 import { createAbout, createHelp } from "./help.js";
 import { api, ApiError, fill, h, isPhone, reducedMotion } from "./lib.js";
+import { startMessenger } from "./messenger.js";
 import { Snow } from "./snow.js";
 import * as sound from "./sounds.js";
 import { createTv } from "./tv.js";
+import { createWiki } from "./wiki.js";
 
 const root = document.getElementById("root");
 const snow = new Snow(document.getElementById("snow"));
@@ -232,12 +234,14 @@ let refreshTray = null;
 const windows = new Map(); // id -> { el, task, app, minimized }
 let zTop = 10;
 let clockTimer;
+let im = null;
 
 const APPS = {
   tv: {
     title: "PolfwackTV",
     icon: () => logo(),
     size: [980, 600],
+    pad: false,
     create: () => createTv({ logo: () => logo(), onSignedOut: () => signedOut() }),
   },
   help: {
@@ -245,6 +249,13 @@ const APPS = {
     icon: () => h("img", { src: "/img/help.svg", alt: "" }),
     size: [720, 480],
     create: () => createHelp(),
+  },
+  wiki: {
+    title: "Polfwack Casino for Dummies - PolfNet Navigator",
+    icon: () => h("img", { src: "/img/polfnet.svg", alt: "" }),
+    size: [900, 620],
+    pad: false,
+    create: () => createWiki(),
   },
   about: {
     title: "About PolfOS 2000",
@@ -259,12 +270,14 @@ function showDesktop(user) {
   windowsLayer = h("div", { class: "windows" });
   const iconTv = desktopIcon("tv", logo(), "PolfwackTV");
   const iconHelp = desktopIcon("help", h("img", { src: "/img/help.svg", alt: "" }), "Help");
+  const iconIm = desktopIcon("im", h("img", { src: "/img/im.svg", alt: "" }), "Instant Messenger");
+  const iconBook = desktopIcon("wiki", h("img", { class: "book", src: "/img/dummies-book.svg", alt: "" }), "Polfwack Casino for Dummies");
   desktop = h("main", { class: "desktop", onpointerdown: (e) => {
     if (e.target === desktop || e.target.classList.contains("icons")) {
       for (const i of desktop.querySelectorAll(".icon")) i.classList.remove("selected");
     }
   } },
-    h("div", { class: "icons" }, iconTv, iconHelp),
+    h("div", { class: "icons" }, iconTv, iconIm, iconBook, iconHelp),
     windowsLayer,
   );
   tasks = h("div", { class: "tasks" });
@@ -281,8 +294,12 @@ function showDesktop(user) {
       h("img", { src: img, alt: "" }));
     return b;
   };
+  const imBadge = h("span", { class: "tray-badge", hidden: true });
+  const imButton = h("button", { type: "button", title: "Instant Messenger", "aria-label": "Instant Messenger", onclick: () => { sound.click(); openApp("im"); } },
+    h("img", { src: "/img/im.svg", alt: "" }), imBadge);
   refreshTray = () => {
     fill(tray,
+      imButton,
       trayButton("/img/tree.svg", `Christmas theme: ${prefs.xmas ? "on" : "off"}`, prefs.xmas, () => { sound.click(); setXmas(!prefs.xmas); }),
       trayButton("/img/snow.svg", reducedMotion() ? "Snow is off because your system asks for less motion" : `Snow: ${prefs.snow ? "on" : "off"}`, prefs.snow, () => { sound.click(); if (!reducedMotion()) setSnow(!prefs.snow); }),
       trayButton(sound.soundOn() ? "/img/speaker.svg" : "/img/speaker-off.svg", `System sounds: ${sound.soundOn() ? "on" : "off"}`, true, () => {
@@ -295,6 +312,12 @@ function showDesktop(user) {
   };
 
   fill(root, desktop, h("footer", { class: "taskbar" }, startButton, tasks, tray));
+  im = startMessenger(os, me);
+  im.onUnread((n) => {
+    imBadge.hidden = n === 0;
+    imBadge.textContent = n > 99 ? "99+" : String(n);
+    imButton.title = n ? `Instant Messenger: ${n} unread` : "Instant Messenger";
+  });
   applyTheme();
   document.addEventListener("pointerdown", closeStartOutside);
   document.addEventListener("keydown", onKey);
@@ -302,6 +325,23 @@ function showDesktop(user) {
   if (isPhone()) openApp("tv");
   else balloon("Welcome to PolfOS 2000", "Double-click PolfwackTV on the desktop to start watching.");
 }
+
+/** What the messenger may do with the desktop. */
+const os = {
+  open: (id, spec) => openApp(id, spec),
+  get: (id) => windows.get(id),
+  focused: (id) => {
+    const w = windows.get(id);
+    return Boolean(w && !w.minimized && !w.el.classList.contains("inactive") && document.hasFocus());
+  },
+  flash: (id) => {
+    const w = windows.get(id);
+    if (w && !os.focused(id)) w.task.classList.add("flash");
+  },
+  balloon: (title, text) => balloon(title, text),
+  isPhone,
+  signedOut: () => signedOut(),
+};
 
 function desktopIcon(app, img, label) {
   const el = h("button", { class: "icon", type: "button", "aria-label": `Open ${label}` }, img, h("span", {}, label));
@@ -321,6 +361,8 @@ function stopDesktop() {
   document.removeEventListener("pointerdown", closeStartOutside);
   document.removeEventListener("keydown", onKey);
   clearInterval(clockTimer);
+  im?.close();
+  im = null;
   startMenu = null;
   desktop = null;
 }
@@ -331,7 +373,7 @@ function signedOut() {
 
 // ---------------------------------------------------------------- windows
 
-function openApp(id) {
+function openApp(id, spec = APPS[id]) {
   const existing = windows.get(id);
   if (existing) {
     existing.minimized = false;
@@ -339,8 +381,8 @@ function openApp(id) {
     focusWindow(id);
     return;
   }
-  sound.open();
-  const spec = APPS[id];
+  if (!spec) return id === "im" ? im?.openList() : undefined;
+  if (spec.focus !== false) sound.open();
   const app = spec.create();
   const [w, ht] = spec.size;
   const area = desktop.getBoundingClientRect();
@@ -357,7 +399,7 @@ function openApp(id) {
   );
   const el = h("section", { class: "window opening", role: "dialog", "aria-label": spec.title, onpointerdown: () => focusWindow(id) },
     titlebar,
-    h("div", { class: `window-body${id === "tv" ? "" : " pad"}` }, app.el),
+    h("div", { class: `window-body${spec.pad === false ? "" : " pad"}` }, app.el),
   );
   el.style.width = `${width}px`;
   el.style.height = `${height}px`;
@@ -371,7 +413,14 @@ function openApp(id) {
   windowsLayer.append(el);
   windows.set(id, { el, task, app, minimized: false });
   if (isPhone()) el.classList.add("maximized");
-  focusWindow(id);
+  if (spec.focus === false) {
+    // Opened by an incoming message: shown behind the current window, and flashing.
+    el.style.zIndex = String(zTop - 1);
+    el.classList.add("inactive");
+    task.classList.add("flash");
+  } else {
+    focusWindow(id);
+  }
 }
 
 function svg(kind) {
@@ -395,7 +444,10 @@ function focusWindow(id) {
     w.task.classList.toggle("active", on && !w.minimized);
   }
   const w = windows.get(id);
-  if (w) w.el.style.zIndex = String(++zTop);
+  if (!w) return;
+  w.el.style.zIndex = String(++zTop);
+  w.task.classList.remove("flash");
+  w.app.onFocus?.();
 }
 
 function taskClick(id) {
@@ -476,6 +528,8 @@ function toggleStart() {
     h("div", { class: "menu-cols" },
       h("div", { class: "menu-col" },
         item(logo(), "PolfwackTV", "Watch the stream", () => openApp("tv")),
+        item(icon("/img/im.svg"), "Instant Messenger", "Chat with other viewers", () => openApp("im")),
+        item(icon("/img/dummies-book.svg"), "Casino for Dummies", "Every casino command", () => openApp("wiki")),
         item(icon("/img/help.svg"), "Help and Commands", "Every bot command", () => openApp("help")),
       ),
       h("div", { class: "menu-col right" },

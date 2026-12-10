@@ -202,6 +202,21 @@ CREATE TABLE watch_time (
 ALTER TABLE bot ADD COLUMN listeners TEXT NOT NULL DEFAULT '[]';
 ALTER TABLE votes ADD COLUMN anywhere INTEGER NOT NULL DEFAULT 0;
 `,
+  // 5: the portal's instant messenger
+  `
+CREATE TABLE im_messages (
+  id INTEGER PRIMARY KEY,
+  from_id TEXT NOT NULL,
+  to_id TEXT NOT NULL,
+  body TEXT NOT NULL,
+  sent_at INTEGER NOT NULL,
+  read_at INTEGER
+);
+CREATE INDEX im_messages_unread ON im_messages (to_id, read_at);
+CREATE INDEX im_messages_pair ON im_messages (from_id, to_id, id);
+CREATE INDEX im_messages_sent ON im_messages (sent_at);
+CREATE TABLE im_away (user_id TEXT PRIMARY KEY, message TEXT NOT NULL);
+`,
 ];
 
 export interface Vote {
@@ -220,6 +235,25 @@ export interface PortalSession {
   seenAt: number;
   checkedAt: number;
   watchingAt: number | null;
+}
+
+/** A buddy: someone with a portal session, so someone who has the watcher role. */
+export interface Buddy {
+  id: string;
+  name: string;
+  avatar: string | null;
+  seenAt: number;
+  watchingAt: number | null;
+  away: string | null;
+}
+
+export interface InstantMessage {
+  id: number;
+  from: string;
+  to: string;
+  body: string;
+  sentAt: number;
+  read: boolean;
 }
 
 /** The longest gap between two "still watching" reports that still counts as watching. */
@@ -911,5 +945,86 @@ export class Store {
       this.#all<{ seconds: number }>("SELECT seconds FROM watch_time WHERE user_id = ?", userId)[0]
         ?.seconds ?? 0
     );
+  }
+
+  // ---- instant messenger ----
+
+  /** Everyone with a portal session, newest name and picture first. */
+  buddies(): Buddy[] {
+    return this.#all<Buddy>(
+      `SELECT s.user_id AS id, s.name, s.avatar, max(s.seen_at) AS seenAt,
+              (SELECT max(watching_at) FROM portal_sessions w WHERE w.user_id = s.user_id) AS watchingAt,
+              a.message AS away
+       FROM portal_sessions s LEFT JOIN im_away a ON a.user_id = s.user_id
+       GROUP BY s.user_id ORDER BY s.name COLLATE NOCASE`,
+    );
+  }
+
+  isBuddy(userId: string): boolean {
+    return this.#all("SELECT 1 FROM portal_sessions WHERE user_id = ? LIMIT 1", userId).length > 0;
+  }
+
+  setAway(userId: string, message: string | null): void {
+    if (message === null) this.#run("DELETE FROM im_away WHERE user_id = ?", userId);
+    else {
+      this.#run(
+        "INSERT INTO im_away VALUES (?, ?) ON CONFLICT (user_id) DO UPDATE SET message = excluded.message",
+        userId,
+        message,
+      );
+    }
+  }
+
+  away(userId: string): string | null {
+    return this.#all<{ message: string }>("SELECT message FROM im_away WHERE user_id = ?", userId)[0]?.message ?? null;
+  }
+
+  sendIm(from: string, to: string, body: string, now: number): InstantMessage {
+    const id = Number(
+      this.#db.prepare("INSERT INTO im_messages (from_id, to_id, body, sent_at) VALUES (?, ?, ?, ?)").run(from, to, body, now)
+        .lastInsertRowid,
+    );
+    return { id, from, to, body, sentAt: now, read: false };
+  }
+
+  /** The latest messages between two people, oldest first. `before` pages back by message ID. */
+  conversation(a: string, b: string, limit: number, before = Number.MAX_SAFE_INTEGER): InstantMessage[] {
+    return this.#all<Omit<InstantMessage, "read"> & { read: number }>(
+      `SELECT id, from_id AS "from", to_id AS "to", body, sent_at AS sentAt, read_at IS NOT NULL AS read
+       FROM im_messages
+       WHERE id < ? AND ((from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?))
+       ORDER BY id DESC LIMIT ?`,
+      before,
+      a,
+      b,
+      b,
+      a,
+      limit,
+    )
+      .map((m) => ({ ...m, read: m.read === 1 }))
+      .reverse();
+  }
+
+  /** Unread messages per sender. */
+  unread(userId: string): { from: string; count: number }[] {
+    return this.#all(
+      `SELECT from_id AS "from", count(*) AS count FROM im_messages
+       WHERE to_id = ? AND read_at IS NULL GROUP BY from_id`,
+      userId,
+    );
+  }
+
+  markRead(userId: string, from: string, now: number): number {
+    return this.#run(
+      "UPDATE im_messages SET read_at = ? WHERE to_id = ? AND from_id = ? AND read_at IS NULL",
+      now,
+      userId,
+      from,
+    );
+  }
+
+  /** Deletes messages sent before a time. */
+  pruneMessages(before: number): number {
+    return this.#run("DELETE FROM im_messages WHERE sent_at < ?", before);
   }
 }

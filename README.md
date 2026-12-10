@@ -187,6 +187,9 @@ PolfwackTV is a watch page for the server, styled as a desktop called PolfOS 200
 - **Christmas theme** is on by default, and **snow** is off. Viewers toggle both from the tray or the Start menu, and their choice is kept in their browser. To change the default for everyone, see `prefs` near the top of `src/portal/public/app.js`.
 - **Phones.** PolfwackTV opens full screen by itself after login.
 - **Help and Commands** in the Start menu lists every bot command, read from the bot itself, so it stays current.
+- **Instant Messenger (PolfIM).** A buddy list of everyone with access to PolfwackTV: who's watching, who's online, and who's offline. Double-click a name to chat. Messages arrive live, wait for people who are offline, and are deleted after 30 days. Anyone can set an away message, which is sent back as an automatic reply. People who lose the watcher role drop off the list. Each person can send up to 20 messages per 20 seconds, of up to 1,000 characters.
+- **Polfwack Casino for Dummies.** A reference book for every casino bot command, opened in a built-in early-web browser with search, a command index and bookmarks. It's written by hand from the casino bot's code, so when casino commands change, update `src/portal/public/casino-wiki.js` to match. Numbers in it are the casino's defaults.
+- **Wallpaper.** The desktop shows `src/portal/public/img/background.jpg`. Replace that file and rebuild to change it.
 
 **Security.** The portal container holds no bot token. Stored Discord logins are encrypted, sessions are stored only as hashes, and a strict Content Security Policy blocks injected scripts. Stream tokens last an hour, are tied to the viewer, and are signed with a key kept in `/data/portal-signing-key.pem`. Deleting that file creates a new key and stops every open stream until it reloads.
 

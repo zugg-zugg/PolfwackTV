@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <radialGradient id="sky" cx="0.35" cy="0.3" r="0.9">
+      <stop offset="0" stop-color="#3b6fd6"/><stop offset="1" stop-color="#06113a"/>
+    </radialGradient>
+  </defs>
+  <rect width="64" height="64" rx="4" fill="url(#sky)"/>
+  <g fill="#fff"><circle cx="8" cy="10" r="1"/><circle cx="54" cy="8" r="1.2"/><circle cx="48" cy="52" r="1"/><circle cx="12" cy="50" r="0.8"/><circle cx="56" cy="30" r="0.8"/></g>
+  <ellipse cx="32" cy="34" rx="26" ry="8" fill="none" stroke="#f5c542" stroke-width="2.5" transform="rotate(-18 32 34)"/>
+  <text x="32" y="44" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="34" font-weight="bold" fill="#fff" stroke="#06113a" stroke-width="1">P</text>
+  <path class="comet" d="M46 14 L60 6" stroke="#fff" stroke-width="2" stroke-linecap="round" opacity="0.8"/>
+</svg>

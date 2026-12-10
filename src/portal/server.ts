@@ -13,6 +13,7 @@ import { type Store, WATCH_GAP_MS } from "../core/store.ts";
 import { audience, tally } from "../core/votes.ts";
 import { type Client, clientOf, hostAllowed, NO_SECURITY, type Security } from "../web/security.ts";
 import type { Discord } from "./discord.ts";
+import { AWAY_MAX, MESSAGE_MAX, Messenger, MessengerError } from "./messenger.ts";
 import { LoginRefused, readCookie, SESSION_MAX_AGE_S, sessionCookie, type Viewer, type Viewers } from "./viewers.ts";
 
 export interface PortalDeps {
@@ -53,6 +54,7 @@ const TYPES: Record<string, string> = {
   ".css": "text/css; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
+  ".jpg": "image/jpeg",
   ".ico": "image/x-icon",
 };
 
@@ -64,9 +66,16 @@ class HttpError extends Error {
   }
 }
 
+const userId = z.string().regex(/^\d{5,20}$/, "Not a Discord user ID.");
 const Bodies = {
   watching: z.object({ playing: z.boolean() }),
+  send: z.object({ to: userId, body: z.string().max(MESSAGE_MAX * 2) }),
+  read: z.object({ from: userId }),
+  away: z.object({ message: z.string().max(AWAY_MAX * 2).nullable() }),
 };
+const CONVERSATION_PAGE = 50;
+/** Returned by a handler that has taken over the response, such as an event stream. */
+const STREAMING = Symbol("streaming");
 
 /** The watch portal: Discord login, then the player page. No admin routes exist here. */
 export function createPortalServer(deps: PortalDeps): Server {
@@ -111,6 +120,7 @@ export function createPortalServer(deps: PortalDeps): Server {
   };
 
   const help = helpText();
+  const messenger = new Messenger({ store, viewers, log, now });
 
   function nowPlaying(viewer: Viewer) {
     const t = now();
@@ -174,8 +184,42 @@ export function createPortalServer(deps: PortalDeps): Server {
       return result;
     },
 
-    "POST /api/logout": async ({ req, res }) => {
+    // ---- instant messenger ----
+
+    "GET /api/im/buddies": ({ viewer }) => ({
+      me: viewer.userId,
+      buddies: messenger.buddies(WATCH_GAP_MS),
+      unread: store.unread(viewer.userId),
+    }),
+
+    "GET /api/im/events": ({ req, res, viewer }) => {
+      if (!messenger.connect(viewer, req, res, headers)) throw new HttpError(429, "Too many windows open.");
+      return STREAMING;
+    },
+
+    "GET /api/im/conversation": ({ url, viewer }) => {
+      const other = parse(userId, url.searchParams.get("with"));
+      const before = Number(url.searchParams.get("before")) || undefined;
+      return store.conversation(viewer.userId, other, CONVERSATION_PAGE, before);
+    },
+
+    "POST /api/im/send": async ({ req, viewer }) => {
+      const { to, body } = parse(Bodies.send, await readJson(req));
+      return messenger.send(viewer, to, body);
+    },
+
+    "POST /api/im/read": async ({ req, viewer }) => {
+      messenger.read(viewer, parse(Bodies.read, await readJson(req)).from);
+      return { ok: true };
+    },
+
+    "POST /api/im/away": async ({ req, viewer }) => ({
+      away: messenger.setAway(viewer, parse(Bodies.away, await readJson(req)).message),
+    }),
+
+    "POST /api/logout": async ({ req, res, viewer }) => {
       await viewers.logout(req.headers.cookie);
+      messenger.endSession(viewer.session);
       res.setHeader("Set-Cookie", sessionCookie("", 0, secureCookies));
       return { ok: true };
     },
@@ -240,7 +284,9 @@ export function createPortalServer(deps: PortalDeps): Server {
         res.setHeader("Set-Cookie", sessionCookie("", 0, secureCookies));
         return send(res, 401, { error: "Please log in." });
       }
-      return send(res, 200, await route({ req, res, client, url, viewer }));
+      const result = await route({ req, res, client, url, viewer });
+      if (result !== STREAMING) send(res, 200, result);
+      return;
     }
 
     const file = method === "GET" ? files.get(url.pathname === "/" ? "/index.html" : url.pathname) : undefined;
@@ -268,7 +314,7 @@ export function createPortalServer(deps: PortalDeps): Server {
     const client = clientOf(req, security);
     if (client.secure || secureCookies) res.setHeader("Strict-Transport-Security", "max-age=31536000");
     handle(req, res, client).catch((error: unknown) => {
-      if (error instanceof HttpError) return send(res, error.status, { error: error.message });
+      if (error instanceof HttpError || error instanceof MessengerError) return send(res, error.status, { error: error.message });
       log.error({ err: error, url: req.url }, "portal request failed");
       send(res, 500, { error: "Something went wrong. The error has been logged." });
     });
@@ -278,6 +324,7 @@ export function createPortalServer(deps: PortalDeps): Server {
     : createServer(listener);
   server.headersTimeout = 20_000;
   server.requestTimeout = 60_000;
+  server.on("close", () => messenger.close());
   return server;
 }
 

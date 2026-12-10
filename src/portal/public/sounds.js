@@ -130,3 +130,45 @@ export const error = () =>
     note(523, 0, 0.35, { type: "triangle", volume: 0.16, attack: 0.005 });
     note(392, 0.14, 0.45, { type: "triangle", volume: 0.16, attack: 0.005 });
   });
+
+// ---- PolfIM ----
+
+function glide(from, to, at, length, { type = "triangle", volume = 0.12 } = {}) {
+  const t = ctx.currentTime + at;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(from, t);
+  osc.frequency.exponentialRampToValueAtTime(to, t + length);
+  gain.gain.setValueAtTime(0.0001, t);
+  gain.gain.exponentialRampToValueAtTime(volume, t + 0.02);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + length);
+  osc.connect(gain);
+  gain.connect(master);
+  osc.start(t);
+  osc.stop(t + length + 0.05);
+}
+
+/** A buddy came online: a rising slide and a knock. */
+export const doorOpen = () =>
+  play(() => {
+    glide(220, 520, 0, 0.35, { type: "sawtooth", volume: 0.04 });
+    note(784, 0.3, 0.25, { type: "triangle", volume: 0.12, attack: 0.005 });
+  });
+
+/** A buddy went offline: a falling slide and a soft thud. */
+export const doorClose = () =>
+  play(() => {
+    glide(520, 200, 0, 0.3, { type: "sawtooth", volume: 0.04 });
+    note(130, 0.28, 0.2, { type: "sine", volume: 0.25, attack: 0.003 });
+  });
+
+/** A message came in: two quick bell notes. */
+export const imReceive = () =>
+  play(() => {
+    note(1046.5, 0, 0.35, { volume: 0.13, attack: 0.003 });
+    note(1396.9, 0.08, 0.45, { volume: 0.11, attack: 0.003 });
+  });
+
+/** A message went out: a short upward swish. */
+export const imSend = () => play(() => glide(500, 1400, 0, 0.12, { type: "sine", volume: 0.08 }));

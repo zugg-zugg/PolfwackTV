@@ -164,7 +164,7 @@ async function start(t: TestContext) {
     return back.cookies.find((c) => c.startsWith("pwtv_session="))!.split(";")[0]!;
   }
 
-  return { store, dbFile, clock, key, call, login, discord: discordFake };
+  return { store, dbFile, clock, key, call, login, base, discord: discordFake };
 }
 
 const user = (id: string, roles = [ROLE], member = true): FakeUser => ({ id, name: `User ${id}`, roles, member });
@@ -362,4 +362,115 @@ test("every file the watch page refers to is served", async (t) => {
   paths.delete("/img/PWTV-XMAS.png");
   assert.ok(paths.size > 15, `found only ${[...paths].join(" ")}`);
   for (const path of paths) assert.equal((await call(path)).status, 200, path);
+});
+
+/** Opens a messenger event stream and collects its events. */
+async function events(t: TestContext, base: string, cookie: string) {
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const res = await fetch(`${base}/api/im/events`, { headers: { cookie }, signal: controller.signal });
+  const got: { event: string; data: any }[] = [];
+  const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  void (async () => {
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) return;
+        buffer += value;
+        let end;
+        while ((end = buffer.indexOf("\n\n")) >= 0) {
+          const block = buffer.slice(0, end);
+          buffer = buffer.slice(end + 2);
+          const event = /^event: (.+)$/m.exec(block)?.[1];
+          const data = /^data: (.+)$/m.exec(block)?.[1];
+          if (event) got.push({ event, data: data ? JSON.parse(data) : null });
+        }
+      }
+    } catch {
+      // aborted
+    }
+  })();
+  const waitFor = async (event: string, count = 1) => {
+    for (let i = 0; i < 100; i++) {
+      if (got.filter((e) => e.event === event).length >= count) return got.filter((e) => e.event === event);
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    throw new Error(`no ${event} event`);
+  };
+  return { res, got, waitFor, close: () => controller.abort() };
+}
+
+test("the buddy list shows everyone with access, and who is online", async (t) => {
+  const { call, login, base } = await start(t);
+  const a = await login(user("400000000000000004"));
+  const b = await login(user("500000000000000005"));
+  let list = await call("/api/im/buddies", { cookie: a });
+  assert.equal(list.json.me, "400000000000000004");
+  assert.deepEqual(list.json.buddies.map((x: any) => [x.id, x.online]), [["400000000000000004", false], ["500000000000000005", false]]);
+
+  const streamB = await events(t, base, b);
+  assert.equal(streamB.res.headers.get("content-type"), "text/event-stream; charset=utf-8");
+  await streamB.waitFor("buddies");
+  list = await call("/api/im/buddies", { cookie: a });
+  assert.equal(list.json.buddies.find((x: any) => x.id === "500000000000000005").online, true);
+
+  await call("/api/im/away", { cookie: b, method: "POST", body: { message: "  at the movies  " } });
+  list = await call("/api/im/buddies", { cookie: a });
+  assert.equal(list.json.buddies.find((x: any) => x.id === "500000000000000005").away, "at the movies");
+
+  // Logging off ends the stream, so they show as offline.
+  await call("/api/logout", { cookie: b, method: "POST" });
+  for (let i = 0; i < 50 && list.json.buddies.length > 1; i++) {
+    await new Promise((r) => setTimeout(r, 20));
+    list = await call("/api/im/buddies", { cookie: a });
+  }
+  // With no session left, they are no longer a buddy at all.
+  assert.deepEqual(list.json.buddies.map((x: any) => x.id), ["400000000000000004"]);
+});
+
+test("messages are delivered live, kept for later, and marked read", async (t) => {
+  const { call, login, base, store, clock } = await start(t);
+  const a = await login(user("400000000000000004"));
+  const b = await login(user("500000000000000005"));
+  const streamB = await events(t, base, b);
+
+  const sent = await call("/api/im/send", { cookie: a, method: "POST", body: { to: "500000000000000005", body: " hi there\r\nsecond line " } });
+  assert.equal(sent.status, 200);
+  assert.equal(sent.json.message.body, "hi there\nsecond line");
+  assert.equal(sent.json.away, null);
+  const [live] = await streamB.waitFor("message");
+  assert.deepEqual([live!.data.from, live!.data.body], ["400000000000000004", "hi there\nsecond line"]);
+
+  assert.deepEqual((await call("/api/im/buddies", { cookie: b })).json.unread, [{ from: "400000000000000004", count: 1 }]);
+  const convo = await call("/api/im/conversation?with=400000000000000004", { cookie: b });
+  assert.deepEqual(convo.json.map((m: any) => m.body), ["hi there\nsecond line"]);
+  await call("/api/im/read", { cookie: b, method: "POST", body: { from: "400000000000000004" } });
+  assert.deepEqual((await call("/api/im/buddies", { cookie: b })).json.unread, []);
+
+  // An away message comes back to the sender as an automatic reply.
+  await call("/api/im/away", { cookie: b, method: "POST", body: { message: "brb" } });
+  assert.equal((await call("/api/im/send", { cookie: a, method: "POST", body: { to: "500000000000000005", body: "you there?" } })).json.away, "brb");
+
+  // Old messages are deleted after 30 days.
+  clock.now += 31 * 24 * 3600_000;
+  assert.equal(store.pruneMessages(clock.now - 30 * 24 * 3600_000), 2);
+});
+
+test("messages are checked: length, recipient, rate and the session", async (t) => {
+  const { call, login } = await start(t);
+  const a = await login(user("400000000000000004"));
+  await login(user("500000000000000005"));
+  const send = (body: unknown, cookie = a, xrw = true) => call("/api/im/send", { cookie, method: "POST", body, xrw });
+  assert.equal((await send({ to: "500000000000000005", body: "   " })).status, 400);
+  assert.equal((await send({ to: "500000000000000005", body: "x".repeat(1001) })).status, 400);
+  assert.equal((await send({ to: "400000000000000004", body: "me" })).status, 400);
+  assert.equal((await send({ to: "600000000000000006", body: "who?" })).status, 404);
+  assert.equal((await send({ to: "not-an-id", body: "x" })).status, 400);
+  assert.equal((await send({ to: "500000000000000005", body: "x" }, "")).status, 401);
+  assert.equal((await send({ to: "500000000000000005", body: "x" }, a, false)).status, 403);
+  assert.equal((await call("/api/im/events")).status, 401);
+  let last = 200;
+  for (let i = 0; i < 21; i++) last = (await send({ to: "500000000000000005", body: `m${i}` })).status;
+  assert.equal(last, 429);
 });
