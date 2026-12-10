@@ -1,0 +1,29 @@
+{
+	admin off
+	# Ports 80 and 443 belong to AzuraCast. No plain-HTTP site is served here;
+	# this only moves Caddy's HTTP port out of the way. ufw keeps it closed.
+	http_port 8079
+	auto_https disable_redirects
+}
+
+{$RELAY_HOST}:{$RELAY_PORT} {
+	tls {
+		dns cloudflare {env.CF_API_TOKEN}
+		resolvers 1.1.1.1
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+
+	# Only the stream. MediaMTX checks every request's sign-in itself.
+	handle /live/* {
+		reverse_proxy 127.0.0.1:8888
+	}
+	handle {
+		respond 404
+	}
+}

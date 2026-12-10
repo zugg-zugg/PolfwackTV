@@ -7,6 +7,7 @@ import { fileId, Library } from "../src/core/library.ts";
 import { log, memoryStore, paths } from "./helpers.ts";
 
 const VOICE = "voice";
+const CONTROL = "control";
 
 function setup(...queue: string[]) {
   const store = memoryStore(...queue);
@@ -15,9 +16,17 @@ function setup(...queue: string[]) {
   const library = new Library("/media");
   library.files = ["Show/a.mkv", "Show/b.mkv", "film.mkv"];
   const settings = parseSettings("{}");
-  const deps: BotDeps = { store, library, settings, log, voiceChannelId: VOICE, djRoleId: "dj" };
+  const deps: BotDeps = {
+    store,
+    library,
+    settings,
+    log,
+    voiceChannelId: VOICE,
+    controlChannelId: CONTROL,
+    djRoleId: "dj",
+  };
 
-  const inChannel = ["u1", "u2", "u3", "streamer", "somebot"];
+  const inChannel = ["u1", "u2", "u3", "somebot"];
   const voiceStates = new Collection(
     inChannel.map((id) => [id, { id, channelId: VOICE, member: { user: { bot: id === "somebot" } } }]),
   );
@@ -25,13 +34,14 @@ function setup(...queue: string[]) {
   async function run(
     commandName: string,
     options: Record<string, string> = {},
-    { user = "u1", dj = false, manager = false, sub = "", channelId = VOICE } = {},
+    { user = "u1", dj = false, manager = false, sub = "", textChannel = "general" } = {},
   ) {
     let reply = "";
     const interaction = {
       commandName,
       user: { id: user },
-      member: { roles: { cache: new Set(dj ? ["dj"] : []) }, voice: { channelId } },
+      channelId: textChannel,
+      member: { roles: { cache: new Set(dj ? ["dj"] : []) } },
       memberPermissions: { has: () => manager },
       guild: { voiceStates: { cache: voiceStates } },
       options: {
@@ -59,7 +69,7 @@ test("every required command exists", () => {
   assert.deepEqual(playlist.options!.map((o) => o.name), ["create", "save", "load", "delete"]);
 });
 
-test("vote-skip needs half the people, not counting bots or the streamer", async () => {
+test("vote-skip needs half the people, not counting bots", async () => {
   const { store, run } = setup("a", "b");
   assert.match(await run("vote-skip", {}, { user: "u1" }), /1 of 2/);
   assert.match(await run("vote-skip", {}, { user: "u1" }), /1 of 2/);
@@ -79,7 +89,7 @@ test("only DJs and managers can skip", async () => {
 
 test("report-broken flags the video and skips it, for listeners only", async () => {
   const { store, run } = setup("a", "b");
-  assert.match(await run("report-broken", {}, { channelId: "elsewhere" }), /Join/);
+  assert.match(await run("report-broken", {}, { user: "outsider" }), /Watch on the portal, join <#voice> or use <#control> first/);
   assert.equal(store.player().path, "a");
   await run("report-broken", { reason: "no sound" });
   assert.equal(store.player().path, "b");
@@ -137,4 +147,21 @@ test("autocomplete stays within Discord's limits", async () => {
   assert.equal(choices.length, 25);
   assert.ok(choices.every((c) => c.name.length <= 100 && c.value.length <= 100));
   assert.equal(deps.library.resolve(choices[3]!.value)[0], deps.library.files[3]);
+});
+
+test("portal viewers and the control channel can vote", async () => {
+  const { store, run } = setup("a", "b");
+  const now = Date.now();
+  for (const id of ["p1", "p2", "p3"]) {
+    store.createPortalSession(id, { userId: id, name: id, avatar: null, refreshToken: "t", createdAt: now, checkedAt: now });
+    store.watching(id, now);
+  }
+  // 3 in voice + 3 on the portal = 6 watching, so 3 votes are needed.
+  assert.match(await run("vote-skip", {}, { user: "p1" }), /1 of 3/);
+  assert.match(await run("vote-skip", {}, { user: "outsider" }), /Watch on the portal/);
+  // From the control channel, an outsider counts and raises the bar to 4 of 7.
+  assert.match(await run("vote-skip", {}, { user: "outsider", textChannel: CONTROL }), /2 of 4/);
+  assert.match(await run("vote-skip", {}, { user: "u1" }), /3 of 4/);
+  assert.match(await run("vote-skip", {}, { user: "p2" }), /Vote passed/);
+  assert.equal(store.player().path, "b");
 });

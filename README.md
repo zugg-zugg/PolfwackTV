@@ -154,12 +154,51 @@ Set `CERTS_PATH=./certs` (on Unraid, the full path), `WEB_TLS_CERT=/certs/web.cr
 
 **Don't expose it to the internet**, even with HTTPS. It has one shared password and no two-factor login. To reach it from outside, use Tailscale. If you use a Cloudflare tunnel, put Cloudflare Access in front of it.
 
+## Watch portal
+
+PolfwackTV is a watch page for the server, styled as a desktop called PolfOS 2000. Members log in with Discord, and only those with the watcher role get in. The video comes from the relay (see [relay/README.md](relay/README.md)). What plays is still controlled from Discord.
+
+> **Not live yet.** The streamer still sends to Discord Go Live. Until it is switched to send to the relay, the page shows "between shows". Everything else works: login, what's playing, coming up, voting and Help.
+
+### Set it up
+
+1. **OAuth2 in the Developer Portal.** Open the same application as the bot, then **OAuth2**.
+   - Under **Redirects**, add `https://watch.polfwack.com/auth/callback` exactly, and save.
+   - Copy the **Client ID** into `DISCORD_CLIENT_ID`.
+   - Press **Reset Secret** and copy it into `DISCORD_CLIENT_SECRET`. Treat it like a password.
+2. **Watcher role.** In Discord, turn on **Developer Mode** (User Settings > Advanced). Then go to Server Settings > Roles, right-click the role that may watch, choose **Copy Role ID**, and put it in `WATCHER_ROLE_ID`.
+3. **Control channel (optional).** Right-click the text channel, choose **Copy Channel ID**, and put it in `CONTROL_CHANNEL_ID`.
+4. **The rest of `.env`.** Set `PORTAL_PUBLIC_URL=https://watch.polfwack.com` and `STREAM_URL=https://relay.polfwack.com:8443/live/index.m3u8`.
+5. **Start it** with `docker compose up -d --build`. The portal log shows `portal ready`:
+   ```sh
+   docker compose logs portal
+   ```
+6. **Cloudflare tunnel.** In Cloudflare Zero Trust, open **Networks > Tunnels**, then your tunnel and **Public Hostname**. Add `watch` on `polfwack.com`, type **HTTP**, URL `<server's LAN address>:8096`. Do not put Cloudflare Access in front of it: the portal has its own Discord login.
+7. **Trusted proxy.** Open `https://watch.polfwack.com` and log in. In `docker compose logs portal`, the line `portal: logged in` shows an `address`. That is the tunnel's address as the portal sees it. Put it in `PORTAL_TRUSTED_PROXIES` and run `docker compose up -d`. After that, logins show the viewer's real address. This matters for the login rate limit, which would otherwise treat all viewers as one.
+8. **Logos.** Put your logos at `src/portal/public/img/PWTV.png` and `src/portal/public/img/PWTV-XMAS.png`, then rebuild with `docker compose up -d --build`. Until then, a placeholder marked "LOGO HERE" shows. Square or wide PNGs with transparent backgrounds work best.
+
+### How it behaves
+
+- **Logging in.** The page lists people who logged in on that browser before, and **Other User**. **Authenticate with Discord** goes to Discord and back. PolfOS never sees a password. The page asks for two Discord permissions: who you are, and your roles in the server.
+- **Access is checked again** every 10 minutes while someone is watching. Take the role away and they are logged out within 10 minutes. If Discord can't be reached, people keep watching for up to an hour.
+- **Sessions** last 30 days, or 14 days without a visit. **Log Off** in the Start menu ends one at once.
+- **Voting.** **Vote to skip** in the page and `/vote-skip` in Discord count towards the same vote. The audience is everyone with the page playing, everyone in the voice channel, and anyone who voted from the control channel. Half of them must vote.
+- **Watch time.** The portal counts how long each person has watched, shown in the PolfwackTV window and in About.
+- **Christmas theme** is on by default, and **snow** is off. Viewers toggle both from the tray or the Start menu, and their choice is kept in their browser. To change the default for everyone, see `prefs` near the top of `src/portal/public/app.js`.
+- **Phones.** PolfwackTV opens full screen by itself after login.
+- **Help and Commands** in the Start menu lists every bot command, read from the bot itself, so it stays current.
+- **Instant Messenger (PolfIM).** A buddy list of everyone with access to PolfwackTV: who's watching, who's online, and who's offline. Double-click a name to chat. Messages arrive live, wait for people who are offline, and are deleted after 30 days. Anyone can set an away message, which is sent back as an automatic reply. People who lose the watcher role drop off the list. Each person can send up to 20 messages per 20 seconds, of up to 1,000 characters.
+- **Polfwack Casino for Dummies.** A reference book for every casino bot command, opened in a built-in early-web browser with search, a command index and bookmarks. It's written by hand from the casino bot's code, so when casino commands change, update `src/portal/public/casino-wiki.js` to match. Numbers in it are the casino's defaults.
+- **Wallpaper.** The desktop shows `src/portal/public/img/background.jpg`. Replace that file and rebuild to change it.
+
+**Security.** The portal container holds no bot token. Stored Discord logins are encrypted, sessions are stored only as hashes, and a strict Content Security Policy blocks injected scripts. Stream tokens last an hour, are tied to the viewer, and are signed with a key kept in `/data/portal-signing-key.pem`. Deleting that file creates a new key and stops every open stream until it reloads.
+
 ## Commands
 
 | Who | Commands |
 |---|---|
 | Everyone | `/add` `/queue` `/now-playing` |
-| People in the voice channel | `/vote-skip` `/report-broken` |
+| People watching: in the voice channel, on the watch portal, or in the control channel | `/vote-skip` `/report-broken` |
 | DJ role or Manage Server | `/play` `/pause` `/resume` `/skip` `/remove` `/shuffle` `/playlist` |
 | Manage Server | `/flagged list` `/flagged clear` |
 

@@ -17,22 +17,25 @@ export const NO_SECURITY: Security = { tls: null, trustedProxies: new Set(), all
 const list = (value: string | undefined) =>
   (value ?? "").split(",").map((s) => s.trim()).filter((s) => s !== "");
 
-/** Throws with a message for the log if a setting is wrong. Restarting can't fix that. */
-export function securityFromEnv(env: NodeJS.ProcessEnv = process.env): Security {
-  const cert = env.WEB_TLS_CERT?.trim() || undefined;
-  const key = env.WEB_TLS_KEY?.trim() || undefined;
+/**
+ * Throws with a message for the log if a setting is wrong. Restarting can't fix that.
+ * `prefix`: WEB for the admin page, PORTAL for the watch portal.
+ */
+export function securityFromEnv(env: NodeJS.ProcessEnv = process.env, prefix = "WEB"): Security {
+  const cert = env[`${prefix}_TLS_CERT`]?.trim() || undefined;
+  const key = env[`${prefix}_TLS_KEY`]?.trim() || undefined;
   if ((cert === undefined) !== (key === undefined)) {
-    throw new Error("Set both WEB_TLS_CERT and WEB_TLS_KEY, or neither");
+    throw new Error(`Set both ${prefix}_TLS_CERT and ${prefix}_TLS_KEY, or neither`);
   }
-  const proxies = list(env.WEB_TRUSTED_PROXIES).map(plainAddress);
+  const proxies = list(env[`${prefix}_TRUSTED_PROXIES`]).map(plainAddress);
   const bad = proxies.find((p) => isIP(p) === 0);
   if (bad !== undefined) {
-    throw new Error(`WEB_TRUSTED_PROXIES must list IP addresses, not "${bad}"`);
+    throw new Error(`${prefix}_TRUSTED_PROXIES must list IP addresses, not "${bad}"`);
   }
   return {
     tls: cert && key ? { cert, key } : null,
     trustedProxies: new Set(proxies),
-    allowedHosts: new Set(list(env.WEB_ALLOWED_HOSTS).map((h) => h.toLowerCase())),
+    allowedHosts: new Set(list(env[`${prefix}_ALLOWED_HOSTS`]).map((h) => h.toLowerCase())),
   };
 }
 

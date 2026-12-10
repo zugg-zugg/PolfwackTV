@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 260">
+  <defs>
+    <linearGradient id="page" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#e9e4d4"/><stop offset="1" stop-color="#fffdf5"/>
+    </linearGradient>
+    <linearGradient id="chip" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e8473f"/><stop offset="1" stop-color="#a51b16"/>
+    </linearGradient>
+  </defs>
+  <!-- pages showing at the side, then the cover -->
+  <rect x="14" y="8" width="182" height="248" rx="3" fill="url(#page)" stroke="#8a826a" stroke-width="2"/>
+  <rect x="4" y="4" width="182" height="248" rx="3" fill="#ffd400" stroke="#1a1a1a" stroke-width="3"/>
+  <!-- spine shading -->
+  <rect x="4" y="4" width="14" height="248" fill="#e3b800"/>
+  <line x1="18" y1="4" x2="18" y2="252" stroke="#c59f00" stroke-width="1.5"/>
+  <!-- black title band with a slanted edge -->
+  <path d="M18 18 H186 V88 L18 106 Z" fill="#111"/>
+  <text x="102" y="48" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="25" font-weight="bold" fill="#ffd400">Polfwack</text>
+  <text x="102" y="78" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="25" font-weight="bold" fill="#ffd400">Casino</text>
+  <text x="102" y="128" text-anchor="middle" font-family="'Trebuchet MS', Arial, sans-serif" font-size="22" font-style="italic" font-weight="bold" fill="#111">for Dummies</text>
+  <!-- a stack of chips and a die -->
+  <g transform="translate(46 150)">
+    <ellipse cx="30" cy="62" rx="28" ry="9" fill="#7a1410"/>
+    <rect x="2" y="40" width="56" height="22" fill="url(#chip)"/>
+    <ellipse cx="30" cy="40" rx="28" ry="9" fill="#e8473f" stroke="#7a1410" stroke-width="1.5"/>
+    <ellipse cx="30" cy="40" rx="17" ry="5" fill="none" stroke="#fff" stroke-width="2" stroke-dasharray="5 4"/>
+    <g transform="translate(64 18) rotate(12)">
+      <rect width="40" height="40" rx="7" fill="#fff" stroke="#111" stroke-width="2.5"/>
+      <circle cx="10" cy="10" r="4" fill="#111"/><circle cx="20" cy="20" r="4" fill="#d8322d"/><circle cx="30" cy="30" r="4" fill="#111"/>
+    </g>
+  </g>
+  <!-- corner banner -->
+  <path d="M120 222 L186 196 V236 L134 252 Z" fill="#111"/>
+  <text x="160" y="226" text-anchor="middle" font-family="Arial, sans-serif" font-size="9" font-weight="bold" fill="#ffd400" transform="rotate(-20 160 226)">High rollers</text>
+  <text x="162" y="237" text-anchor="middle" font-family="Arial, sans-serif" font-size="9" font-weight="bold" fill="#ffd400" transform="rotate(-20 162 237)">start here!</text>
+</svg>

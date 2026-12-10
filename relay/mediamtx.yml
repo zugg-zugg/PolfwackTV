@@ -1,0 +1,36 @@
+# Normal use: viewers and the streamer need a token signed by the watch portal.
+logLevel: info
+logDestinations: [stdout]
+
+authMethod: jwt
+# The portal's public key. MediaMTX fetches it once, so restart the relay if
+# the portal's key changes.
+authJWTJWKS: https://watch.polfwack.com/.well-known/jwks.json
+authJWTClaimKey: mediamtx_permissions
+
+# Everything not used is off. RTSP would also clash with AzuraCast's ports.
+api: false
+metrics: false
+pprof: false
+playback: false
+rtsp: false
+rtmp: false
+webrtc: false
+moq: false
+
+# Stream input. Its address (the VPS's Tailscale IP) comes from TAILSCALE_IP in .env.
+srt: true
+
+hls: true
+hlsAddress: 127.0.0.1:8888
+hlsAllowOrigins: ["https://watch.polfwack.com"]
+hlsTrustedProxies: ["127.0.0.1"]
+hlsAlwaysRemux: true
+hlsVariant: fmp4
+hlsSegmentCount: 7
+hlsSegmentDuration: 2s
+
+# Only this path exists. Anything else is refused.
+paths:
+  live:
+    source: publisher

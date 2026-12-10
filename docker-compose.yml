@@ -37,7 +37,30 @@ services:
       GUILD_ID: ${GUILD_ID:?set GUILD_ID in .env}
       VOICE_CHANNEL_ID: ${VOICE_CHANNEL_ID:?set VOICE_CHANNEL_ID in .env}
       DJ_ROLE_ID: ${DJ_ROLE_ID:-}
+      CONTROL_CHANNEL_ID: ${CONTROL_CHANNEL_ID:-}
       LOG_DIR: /data/logs
+
+  # PolfwackTV, the watch page. Discord login for members with the watcher role.
+  # Holds no bot token. Meant to be reached through a Cloudflare tunnel: see the README.
+  portal:
+    <<: *common
+    command: ["node", "src/portal/main.ts"]
+    ports:
+      - "${PORTAL_BIND:-0.0.0.0}:${PORTAL_PORT:-8096}:8080"
+    volumes:
+      - ./config:/config:ro
+      # Shares the database with the bot, and keeps the key that signs stream tokens.
+      - "${DATA_PATH:-data}:/data"
+    environment:
+      PORTAL_PUBLIC_URL: ${PORTAL_PUBLIC_URL:?set PORTAL_PUBLIC_URL in .env}
+      STREAM_URL: ${STREAM_URL:?set STREAM_URL in .env}
+      DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID:?set DISCORD_CLIENT_ID in .env}
+      DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET:?set DISCORD_CLIENT_SECRET in .env}
+      GUILD_ID: ${GUILD_ID:?set GUILD_ID in .env}
+      WATCHER_ROLE_ID: ${WATCHER_ROLE_ID:?set WATCHER_ROLE_ID in .env}
+      LOG_DIR: /data/logs
+      PORTAL_TRUSTED_PROXIES: ${PORTAL_TRUSTED_PROXIES:-}
+      PORTAL_ALLOWED_HOSTS: ${PORTAL_ALLOWED_HOSTS:-}
 
   streamer:
     <<: *common

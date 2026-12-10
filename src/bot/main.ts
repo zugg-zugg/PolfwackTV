@@ -34,6 +34,7 @@ const deps: BotDeps = {
   settings: loadSettings(),
   log,
   voiceChannelId: snowflake("VOICE_CHANNEL_ID"),
+  controlChannelId: process.env.CONTROL_CHANNEL_ID?.trim() ? snowflake("CONTROL_CHANNEL_ID") : "",
   djRoleId: process.env.DJ_ROLE_ID?.trim() ?? "",
 };
 
@@ -71,7 +72,7 @@ client.on(Events.Error, (error) => log.error({ err: error }, "Discord client err
 // For the web page: whether the bot is up, and how many people are watching.
 const reportViewers = () => {
   const guild = client.guilds.cache.get(guildId);
-  if (guild) deps.store.reportBot(listenerIds(guild, deps).length);
+  if (guild) deps.store.reportBot(listenerIds(guild, deps));
 };
 client.on(Events.VoiceStateUpdate, (before, after) => {
   if (before.channelId === deps.voiceChannelId || after.channelId === deps.voiceChannelId)

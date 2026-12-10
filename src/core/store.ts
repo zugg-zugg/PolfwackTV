@@ -179,7 +179,85 @@ CREATE TABLE library_roots (path TEXT PRIMARY KEY);
 ALTER TABLE playlists ADD COLUMN folder TEXT;
 ALTER TABLE playlist_tombstones ADD COLUMN file_mtime REAL;
 `,
+  // 4: the watch portal: viewers' sessions, their watch time, and who is in voice
+  `
+CREATE TABLE portal_sessions (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  avatar TEXT,
+  refresh_token TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  seen_at INTEGER NOT NULL,
+  checked_at INTEGER NOT NULL,
+  watching_at INTEGER
+);
+CREATE INDEX portal_sessions_watching ON portal_sessions (watching_at);
+CREATE TABLE watch_time (
+  user_id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  seconds INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL
+);
+ALTER TABLE bot ADD COLUMN listeners TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE votes ADD COLUMN anywhere INTEGER NOT NULL DEFAULT 0;
+`,
+  // 5: the portal's instant messenger
+  `
+CREATE TABLE im_messages (
+  id INTEGER PRIMARY KEY,
+  from_id TEXT NOT NULL,
+  to_id TEXT NOT NULL,
+  body TEXT NOT NULL,
+  sent_at INTEGER NOT NULL,
+  read_at INTEGER
+);
+CREATE INDEX im_messages_unread ON im_messages (to_id, read_at);
+CREATE INDEX im_messages_pair ON im_messages (from_id, to_id, id);
+CREATE INDEX im_messages_sent ON im_messages (sent_at);
+CREATE TABLE im_away (user_id TEXT PRIMARY KEY, message TEXT NOT NULL);
+`,
 ];
+
+export interface Vote {
+  id: string;
+  /** Cast from the control channel. */
+  anywhere: boolean;
+}
+
+/** A watch portal session. `refreshToken` is encrypted by the portal before it gets here. */
+export interface PortalSession {
+  userId: string;
+  name: string;
+  avatar: string | null;
+  refreshToken: string;
+  createdAt: number;
+  seenAt: number;
+  checkedAt: number;
+  watchingAt: number | null;
+}
+
+/** A buddy: someone with a portal session, so someone who has the watcher role. */
+export interface Buddy {
+  id: string;
+  name: string;
+  avatar: string | null;
+  seenAt: number;
+  watchingAt: number | null;
+  away: string | null;
+}
+
+export interface InstantMessage {
+  id: number;
+  from: string;
+  to: string;
+  body: string;
+  sentAt: number;
+  read: boolean;
+}
+
+/** The longest gap between two "still watching" reports that still counts as watching. */
+export const WATCH_GAP_MS = 60_000;
 
 export class Store {
   readonly #db: Database.Database;
@@ -581,12 +659,28 @@ export class Store {
   // ---- vote-skip ----
 
   /** Records a vote and returns everyone who has voted, or undefined if the video changed. */
-  vote(playId: number, userId: string): string[] | undefined {
+  /**
+   * Adds a vote to skip the current video, once per person, and returns all votes.
+   * `anywhere`: cast from the control channel, so it counts even if the voter isn't watching.
+   */
+  vote(playId: number, userId: string, anywhere = false): Vote[] | undefined {
     return this.#tx(() => {
       if (this.player().playId !== playId) return undefined;
-      this.#run("INSERT OR IGNORE INTO votes (user_id) VALUES (?)", userId);
-      return this.#all<{ id: string }>("SELECT user_id AS id FROM votes").map((r) => r.id);
+      this.#run(
+        `INSERT INTO votes (user_id, anywhere) VALUES (?, ?)
+         ON CONFLICT (user_id) DO UPDATE SET anywhere = max(anywhere, excluded.anywhere)`,
+        userId,
+        anywhere ? 1 : 0,
+      );
+      return this.votes();
     });
+  }
+
+  /** Votes to skip the current video. */
+  votes(): Vote[] {
+    return this.#all<{ id: string; anywhere: number }>("SELECT user_id AS id, anywhere FROM votes").map(
+      (r) => ({ id: r.id, anywhere: r.anywhere === 1 }),
+    );
   }
 
   // ---- broken files ----
@@ -671,14 +765,21 @@ export class Store {
 
   // ---- bot status ----
 
-  reportBot(viewers: number): void {
-    this.#run("UPDATE bot SET seen_at = ?, viewers = ?", Date.now(), viewers);
+  /** `listeners`: Discord user IDs of the people in the voice channel. */
+  reportBot(listeners: string[]): void {
+    this.#run(
+      "UPDATE bot SET seen_at = ?, viewers = ?, listeners = ?",
+      Date.now(),
+      listeners.length,
+      JSON.stringify(listeners),
+    );
   }
 
-  bot(): { seenAt: number; viewers: number } {
-    return this.#all<{ seenAt: number; viewers: number }>(
-      "SELECT seen_at AS seenAt, viewers FROM bot",
+  bot(): { seenAt: number; viewers: number; listeners: string[] } {
+    const row = this.#all<{ seenAt: number; viewers: number; listeners: string }>(
+      "SELECT seen_at AS seenAt, viewers, listeners FROM bot",
     )[0]!;
+    return { ...row, listeners: JSON.parse(row.listeners) as string[] };
   }
 
   // ---- history and metrics ----
@@ -752,5 +853,178 @@ export class Store {
 
   deleteSession(hash: string): void {
     this.#run("DELETE FROM sessions WHERE id = ?", hash);
+  }
+
+  // ---- watch portal sessions, also stored as hashes ----
+
+  createPortalSession(hash: string, s: Omit<PortalSession, "seenAt" | "watchingAt">): void {
+    this.#run(
+      "INSERT INTO portal_sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+      hash,
+      s.userId,
+      s.name,
+      s.avatar,
+      s.refreshToken,
+      s.createdAt,
+      s.createdAt,
+      s.checkedAt,
+    );
+  }
+
+  /** The session, marked used, or undefined. Deletes expired sessions first. */
+  usePortalSession(hash: string, now: number, maxAgeMs: number, maxIdleMs: number): PortalSession | undefined {
+    this.#run(
+      "DELETE FROM portal_sessions WHERE created_at < ? OR seen_at < ?",
+      now - maxAgeMs,
+      now - maxIdleMs,
+    );
+    if (this.#run("UPDATE portal_sessions SET seen_at = ? WHERE id = ?", now, hash) === 0) return undefined;
+    return this.#all<PortalSession>(
+      `SELECT user_id AS userId, name, avatar, refresh_token AS refreshToken, created_at AS createdAt,
+              seen_at AS seenAt, checked_at AS checkedAt, watching_at AS watchingAt
+       FROM portal_sessions WHERE id = ?`,
+      hash,
+    )[0];
+  }
+
+  /** After a successful role check: the new refresh token and the viewer's current name. */
+  renewPortalSession(
+    hash: string,
+    s: Pick<PortalSession, "name" | "avatar" | "refreshToken" | "checkedAt">,
+  ): void {
+    this.#run(
+      "UPDATE portal_sessions SET name = ?, avatar = ?, refresh_token = ?, checked_at = ? WHERE id = ?",
+      s.name,
+      s.avatar,
+      s.refreshToken,
+      s.checkedAt,
+      hash,
+    );
+  }
+
+  deletePortalSession(hash: string): void {
+    this.#run("DELETE FROM portal_sessions WHERE id = ?", hash);
+  }
+
+  /**
+   * Records that the session's player is playing. The time since the last report
+   * is added to the viewer's watch time, unless the gap means they had stopped.
+   */
+  watching(hash: string, now: number): void {
+    this.#tx(() => {
+      const s = this.#all<{ userId: string; name: string; watchingAt: number | null }>(
+        "SELECT user_id AS userId, name, watching_at AS watchingAt FROM portal_sessions WHERE id = ?",
+        hash,
+      )[0];
+      if (!s) return;
+      const gap = s.watchingAt === null ? 0 : now - s.watchingAt;
+      const seconds = gap > 0 && gap <= WATCH_GAP_MS ? Math.round(gap / 1000) : 0;
+      this.#run("UPDATE portal_sessions SET watching_at = ? WHERE id = ?", now, hash);
+      this.#run(
+        `INSERT INTO watch_time (user_id, name, seconds, updated_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (user_id) DO UPDATE SET name = excluded.name,
+           seconds = seconds + excluded.seconds, updated_at = excluded.updated_at`,
+        s.userId,
+        s.name,
+        seconds,
+        now,
+      );
+    });
+  }
+
+  /** Discord user IDs of everyone watching on the portal since a time. */
+  portalWatchers(since: number): string[] {
+    return this.#all<{ id: string }>(
+      "SELECT DISTINCT user_id AS id FROM portal_sessions WHERE watching_at >= ?",
+      since,
+    ).map((r) => r.id);
+  }
+
+  watchSeconds(userId: string): number {
+    return (
+      this.#all<{ seconds: number }>("SELECT seconds FROM watch_time WHERE user_id = ?", userId)[0]
+        ?.seconds ?? 0
+    );
+  }
+
+  // ---- instant messenger ----
+
+  /** Everyone with a portal session, newest name and picture first. */
+  buddies(): Buddy[] {
+    return this.#all<Buddy>(
+      `SELECT s.user_id AS id, s.name, s.avatar, max(s.seen_at) AS seenAt,
+              (SELECT max(watching_at) FROM portal_sessions w WHERE w.user_id = s.user_id) AS watchingAt,
+              a.message AS away
+       FROM portal_sessions s LEFT JOIN im_away a ON a.user_id = s.user_id
+       GROUP BY s.user_id ORDER BY s.name COLLATE NOCASE`,
+    );
+  }
+
+  isBuddy(userId: string): boolean {
+    return this.#all("SELECT 1 FROM portal_sessions WHERE user_id = ? LIMIT 1", userId).length > 0;
+  }
+
+  setAway(userId: string, message: string | null): void {
+    if (message === null) this.#run("DELETE FROM im_away WHERE user_id = ?", userId);
+    else {
+      this.#run(
+        "INSERT INTO im_away VALUES (?, ?) ON CONFLICT (user_id) DO UPDATE SET message = excluded.message",
+        userId,
+        message,
+      );
+    }
+  }
+
+  away(userId: string): string | null {
+    return this.#all<{ message: string }>("SELECT message FROM im_away WHERE user_id = ?", userId)[0]?.message ?? null;
+  }
+
+  sendIm(from: string, to: string, body: string, now: number): InstantMessage {
+    const id = Number(
+      this.#db.prepare("INSERT INTO im_messages (from_id, to_id, body, sent_at) VALUES (?, ?, ?, ?)").run(from, to, body, now)
+        .lastInsertRowid,
+    );
+    return { id, from, to, body, sentAt: now, read: false };
+  }
+
+  /** The latest messages between two people, oldest first. `before` pages back by message ID. */
+  conversation(a: string, b: string, limit: number, before = Number.MAX_SAFE_INTEGER): InstantMessage[] {
+    return this.#all<Omit<InstantMessage, "read"> & { read: number }>(
+      `SELECT id, from_id AS "from", to_id AS "to", body, sent_at AS sentAt, read_at IS NOT NULL AS read
+       FROM im_messages
+       WHERE id < ? AND ((from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?))
+       ORDER BY id DESC LIMIT ?`,
+      before,
+      a,
+      b,
+      b,
+      a,
+      limit,
+    )
+      .map((m) => ({ ...m, read: m.read === 1 }))
+      .reverse();
+  }
+
+  /** Unread messages per sender. */
+  unread(userId: string): { from: string; count: number }[] {
+    return this.#all(
+      `SELECT from_id AS "from", count(*) AS count FROM im_messages
+       WHERE to_id = ? AND read_at IS NULL GROUP BY from_id`,
+      userId,
+    );
+  }
+
+  markRead(userId: string, from: string, now: number): number {
+    return this.#run(
+      "UPDATE im_messages SET read_at = ? WHERE to_id = ? AND from_id = ? AND read_at IS NULL",
+      now,
+      userId,
+      from,
+    );
+  }
+
+  /** Deletes messages sent before a time. */
+  pruneMessages(before: number): number {
+    return this.#run("DELETE FROM im_messages WHERE sent_at < ?", before);
   }
 }
