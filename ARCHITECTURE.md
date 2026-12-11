@@ -1,34 +1,25 @@
 # Architecture
 
-## How video gets into Discord
+## How viewers see the video
 
-| Option | Verdict |
-|---|---|
-| Official bot API | Not possible. Bots can't send video. |
-| **User-account streaming library** | **Chosen.** Maintained, supports Discord's mandatory end-to-end encryption, and has no desktop or UI to break. |
-| Discord desktop client on a virtual display | Heavier, breaks when the UI changes, and automating it breaks the same rule. |
-| Discord Activity (embedded video player) | Allowed by Discord, but not Go Live. Each viewer must launch it, and it needs a public HTTPS address. Choose this if the account risk is unacceptable. |
+Discord doesn't let bots send video, and automating a user account to use Go Live broke Discord's rules and kept getting its token cancelled. So the video goes to PolfwackTV, a watch page members log in to with Discord, instead of into a voice channel. See [docs/PLAN-watch-portal.md](docs/PLAN-watch-portal.md).
 
-## Risks
-
-- **Discord can terminate the streaming account.** Automating a user account breaks its rules.
-- **A Discord change can stop streaming** until the library is updated. The bot and your data are unaffected.
-- **The streamer does not disguise itself.** By default the library poses as the official Windows client. We replace that with this project's own name, which may make the account easier to spot. Discord could also treat an unknown client differently.
+The streamer sends **one** stream, over Tailscale, to a relay on a VPS (MediaMTX behind Caddy, in `relay/`). The relay serves it to every viewer as HLS, so your home upload carries one stream however many people watch. The relay accepts the stream and each viewer only with a short token signed by the portal's key.
 
 ## Where it runs
 
-On an always-on Linux machine, ideally the one that stores the videos. This avoids stalls on network shares, and needs no GPU or open ports. The player is FFmpeg inside the streamer container, so there is no desktop client.
+On an always-on Linux machine, ideally the one that stores the videos. This avoids stalls on network shares, and needs no GPU or open ports: the stream leaves over Tailscale, and the portal is reached through a Cloudflare tunnel. The player is FFmpeg inside the streamer container.
 
-## Three services, one database
+## Four services, one database
 
 ```
-Discord users -> bot ----> SQLite database <- streamer -> Go Live
-Browser ------> web ---->  (data folder)        |
-                 |                            FFmpeg <- media folder
-          M3U playlist folder
+Discord users -> bot ----> SQLite database <- streamer --SRT over Tailscale--> relay (VPS) -> viewers
+Browser ------> web ---->  (data folder)        |                                  ^
+                 |                            FFmpeg <- media folder               | HLS + token
+          M3U playlist folder                  portal (PolfwackTV) <-- viewers' browsers
 ```
 
-The bot and the web page write what should be playing. The streamer checks twice a second and makes it so. No service talks to another directly, so each can restart or be replaced alone. The bot and streamer each hold only their own token; the web page holds none.
+The bot, the web page and the portal's vote button write what should be playing. The streamer checks twice a second and makes it so. No service talks to another directly, so each can restart or be replaced alone. Only the bot holds a Discord bot token. The portal holds the OAuth client secret and the key that signs relay tokens, which the streamer also reads.
 
 The web service (`src/web/`) is Node's built-in HTTP server with plain HTML and JavaScript, with no framework or build step. To add a page, add a module under `src/web/public/pages/`, list it in `app.js`, and add its API routes in `server.ts`.
 
@@ -41,10 +32,9 @@ To replace the streaming technology, implement the `Output` interface in `src/st
 
 ## Design choices
 
-- **One Go Live for everything.** The library's own player ends the stream after each file, which would disconnect viewers. We keep one stream open and feed every video into it.
+- **One stream for everything.** A new connection per video would end the stream at every change and make viewers' players stall. A sender FFmpeg holds the connection to the relay for the life of the process. Each video, and the black slate between videos and while paused, gets its own encoder, whose MPEG-TS output is piped into the sender. When a new source starts again from zero, FFmpeg shifts its timestamps to carry on from the last, as it does for any joined MPEG-TS. Every source is encoded the same way, with a keyframe every 2 seconds and sound padded to the picture's length so the joins don't drift.
 - **Every play has an ID.** Skips, votes and progress apply only to the play they were meant for, so a late skip can't hit the next video.
-- **Restart instead of reconnect.** The library can hang while joining, and its sockets can reopen after being stopped. If Discord drops, the process exits and Docker starts a clean one that resumes at the saved position. Viewers must click the stream again.
-- **Our own packet reader.** The library's reader loses about the first second of every file.
+- **Restart instead of reconnect.** If the relay connection drops, the process exits and Docker starts a clean one, with a fresh publish token, that resumes at the saved position. Viewers' players retry by themselves.
 
 ## When things fail
 
@@ -54,7 +44,6 @@ To replace the streaming technology, implement the `Output` interface in `src/st
 | Reported with `/report-broken` | Log, flag, skip |
 | Media folder unavailable | Wait and retry, flag nothing |
 | Three files in a row fail | Log and flag, but let them play later. Wait 30 seconds between tries. |
-| Discord connection lost | Restart and resume. Never blames the file. |
+| Relay connection lost, or the relay stops accepting data | Restart and resume. Never blames the file. |
 | Repeated connection failures | Wait before connecting, from 5 seconds up to 5 minutes |
 | Process hangs | The health check kills it and Docker restarts it |
-| Token rejected | Stop trying, stay up and report unhealthy |

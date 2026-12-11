@@ -66,9 +66,8 @@ services:
     <<: *common
     command: ["node", "src/streamer/main.ts"]
     environment:
-      STREAMER_USER_TOKEN: ${STREAMER_USER_TOKEN:?set STREAMER_USER_TOKEN in .env}
-      GUILD_ID: ${GUILD_ID:?set GUILD_ID in .env}
-      VOICE_CHANNEL_ID: ${VOICE_CHANNEL_ID:?set VOICE_CHANNEL_ID in .env}
+      # The relay's stream input on the VPS, over Tailscale: srt://<VPS Tailscale IP>:8890
+      RELAY_SRT_URL: ${RELAY_SRT_URL:?set RELAY_SRT_URL in .env}
       LOG_DIR: /data/logs
 
   # The web page. Holds no Discord token. Keep it on your home network or Tailscale.
