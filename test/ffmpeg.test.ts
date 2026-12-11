@@ -57,7 +57,12 @@ test("real FFmpeg: videos, silence and the slate join into one unbroken stream",
   // What the relay would receive, recorded to a file instead.
   const recorded = join(dir, "relay.ts");
   const senderSaid: string[] = [];
-  const output = new RelayOutput(settings, log, { destination: recorded, onSenderLine: (l) => senderSaid.push(l) });
+  const fedChunks: Buffer[] = [];
+  const output = new RelayOutput(settings, log, {
+    destination: recorded,
+    onSenderLine: (l) => senderSaid.push(l),
+    onSend: (data) => fedChunks.push(Buffer.from(data)),
+  });
   await output.start();
   const forever = new AbortController().signal;
   const full = await output.play({ kind: "file", file: normal, offset: 0, audio: true }, forever);
@@ -72,6 +77,9 @@ test("real FFmpeg: videos, silence and the slate join into one unbroken stream",
     { name: "MediaError" },
   );
   await output.stop();
+  // What the streamer fed the sender, to tell the two apart if something is wrong.
+  const fed = join(dir, "fed.ts");
+  writeFileSync(fed, Buffer.concat(fedChunks));
 
   // 3 + 3 + 1 seconds of video plus some slate, on one clock that never goes back or jumps.
   for (const track of ["v", "a"] as const) {
@@ -81,8 +89,15 @@ test("real FFmpeg: videos, silence and the slate join into one unbroken stream",
     assert.ok(span > 6.5 && span < 10.5, `${track}: ${span.toFixed(2)}s recorded`);
     for (let i = 1; i < ts.length; i++) {
       const step = ts[i]! - ts[i - 1]!;
-      assert.ok(step > 0, `${track}: time went back at ${ts[i]}`);
-      assert.ok(step < 1, `${track}: ${step.toFixed(2)}s gap at ${ts[i]}`);
+      const where = () => {
+        const near = (list: number[], k: number) => list.slice(Math.max(0, k - 6), k + 4).map((x) => x.toFixed(4)).join(" ");
+        const input = times(fed, track);
+        const k = input.findIndex((x) => x >= ts[i - 1]! - 0.05);
+        return `\nrecorded: ${near(ts, i)}\nfed in:   ${near(input, Math.max(k, 0))}\n` +
+          `fed in went back: ${input.some((x, j) => j > 0 && x <= input[j - 1]!)}\nsender said: ${senderSaid.slice(-5).join(" | ")}`;
+      };
+      if (step <= 0) assert.fail(`${track}: time went back at ${ts[i]}${where()}`);
+      if (step >= 1) assert.fail(`${track}: ${step.toFixed(2)}s gap at ${ts[i]}${where()}`);
     }
   }
 });

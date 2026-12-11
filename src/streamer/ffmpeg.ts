@@ -96,7 +96,9 @@ export function encoderArgs(source: Source, { video, audioBitrateKbps }: Setting
 export function senderArgs(destination: string, format = "mpegts"): string[] {
   return [
     ["-hide_banner", "-nostdin", "-loglevel", "error"],
-    ["-f", "mpegts", "-i", "pipe:0"],
+    // Keep the timestamps exactly as given: FFmpeg's own "corrections" for
+    // joined MPEG-TS would undo ts-clock.ts. Wrapping is still handled.
+    ["-copyts", "-f", "mpegts", "-i", "pipe:0"],
     ["-map", "0", "-c", "copy", "-f", format, destination],
   ].flat();
 }

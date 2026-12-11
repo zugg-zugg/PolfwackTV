@@ -22,6 +22,8 @@ export interface RelayOptions {
   stallMs?: number;
   /** Receives each line the sender prints (errors only). Logged as warnings by default. */
   onSenderLine?: (line: string) => void;
+  /** Receives a copy of everything sent. Tests use it to check the stream before the sender. */
+  onSend?: (data: Buffer) => void;
 }
 
 /**
@@ -50,7 +52,7 @@ export class RelayOutput implements Output {
   constructor(settings: Settings, log: Log, options: RelayOptions) {
     this.#settings = settings;
     this.#log = log;
-    this.#o = { format: "mpegts", secret: "", command: "ffmpeg", prefix: [], stallMs: 30_000, onSenderLine: (line) => log.warn({ line }, "relay sender"), ...options };
+    this.#o = { format: "mpegts", secret: "", command: "ffmpeg", prefix: [], stallMs: 30_000, onSend: () => {}, onSenderLine: (line) => log.warn({ line }, "relay sender"), ...options };
   }
 
   /** Starts the sender. It connects once the first source starts. */
@@ -130,6 +132,7 @@ export class RelayOutput implements Output {
       }
       const send = kept.length * TS_PACKET === whole ? data.subarray(0, whole) : Buffer.concat(kept);
       if (send.length === 0) return;
+      this.#o.onSend(send);
       if (!into.write(send)) {
         out.pause();
         blockedSince ??= Date.now();
