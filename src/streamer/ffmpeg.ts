@@ -83,7 +83,9 @@ export function encoderArgs(source: Source, { video, audioBitrateKbps }: Setting
     // Padding the sound and stopping at the end of the picture keeps both the same length.
     ["-af", "aresample=48000,apad", "-shortest"],
     ["-c:a", "aac", "-b:a", `${audioBitrateKbps}k`, "-ar", "48000", "-ac", "2"],
-    ["-f", "mpegts", "pipe:1"],
+    // One sound frame per PES, so each frame's time is visible to ts-clock.ts.
+    // By default several share one PES and only the first one's time is written.
+    ["-f", "mpegts", "-pes_payload_size", "0", "pipe:1"],
   ].flat();
 }
 

@@ -14,7 +14,11 @@
 
 export const TS_PACKET = 188;
 const WRAP = 2 ** 33;
-/** Space left after the previous source's last timestamp: covers its last frame and the tracks starting apart. */
+/**
+ * Space left after the previous source's last timestamp: covers its last frame
+ * (a 21 ms sound frame or a 33 ms picture) and the tracks starting a little apart.
+ * Needs one sound frame per PES (see encoderArgs), or the last frames' times are hidden.
+ */
 const JOIN_GAP = 9_000; // 0.1 s
 
 export class TsClock {
