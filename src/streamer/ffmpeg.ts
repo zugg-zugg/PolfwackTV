@@ -90,8 +90,8 @@ export function encoderArgs(source: Source, { video, audioBitrateKbps }: Setting
 /**
  * Reads the joined MPEG-TS from stdin and sends it to `destination` without
  * re-encoding. One of these runs for the whole session, so the relay sees one
- * unbroken stream. MPEG-TS input lets FFmpeg join the sources: when a new one
- * starts again from zero, it shifts its timestamps to carry on from the last.
+ * unbroken stream. The sources' timestamps are already joined into one clock
+ * on the way in (ts-clock.ts).
  */
 export function senderArgs(destination: string, format = "mpegts"): string[] {
   return [
