@@ -22,6 +22,8 @@ export interface RelayOptions {
   prefix?: string[];
   /** An encoder sending nothing for this long is stuck. */
   stallMs?: number;
+  /** Receives each line the sender prints (errors only). Logged as warnings by default. */
+  onSenderLine?: (line: string) => void;
 }
 
 /**
@@ -48,7 +50,7 @@ export class RelayOutput implements Output {
   constructor(settings: Settings, log: Log, options: RelayOptions) {
     this.#settings = settings;
     this.#log = log;
-    this.#o = { format: "mpegts", secret: "", command: "ffmpeg", prefix: [], stallMs: 30_000, ...options };
+    this.#o = { format: "mpegts", secret: "", command: "ffmpeg", prefix: [], stallMs: 30_000, onSenderLine: (line) => log.warn({ line }, "relay sender"), ...options };
   }
 
   /** Starts the sender. It connects once the first source starts. */
@@ -61,8 +63,12 @@ export class RelayOutput implements Output {
     this.#senderIn = sender.stdin!;
     // Writing after the sender has gone fails; the exit below reports why.
     sender.stdin!.on("error", () => {});
+    let partial = "";
     sender.stderr!.setEncoding("utf8").on("data", (text: string) => {
       stderr = (stderr + text).slice(-2_000);
+      const lines = (partial + text).split("\n");
+      partial = lines.pop()!;
+      for (const line of lines) if (line.trim()) this.#o.onSenderLine(this.#hide(line.trim()));
     });
     this.#senderClosed = once(sender, "close").then(
       ([code]) => {

@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { parseSettings } from "../src/core/config.ts";
@@ -18,7 +18,18 @@ const settings = parseSettings('{"video":{"width":320,"height":180,"fps":30}}');
 /** Each packet's time in one track of a recorded stream. */
 function times(file: string, track: "v" | "a"): number[] {
   const out = execFileSync("ffprobe", ["-v", "error", "-select_streams", track, "-show_entries", "packet=dts_time", "-of", "csv=p=0", file]);
-  return out.toString().trim().split("\n").map(Number).filter((n) => !Number.isNaN(n));
+  const lines = out.toString().trim().split("\n").filter((l) => l.trim() !== "");
+  return lines.map(Number).filter((n) => !Number.isNaN(n));
+}
+
+/** What a recording holds, for failure messages. */
+function describe(file: string): string {
+  const size = existsSync(file) ? statSync(file).size : "missing";
+  const entries = "stream=index,codec_type,codec_name:packet=stream_index,dts_time,pts_time";
+  const r = spawnSync("ffprobe", ["-v", "warning", "-show_entries", entries, "-of", "compact", file]);
+  const out = r.stdout.toString().trim().split("\n");
+  const said = r.stderr.toString().trim().slice(-1500);
+  return [`size: ${size} bytes, ${out.length} lines`, ...out.slice(0, 8), "...", ...out.slice(-4), `ffprobe said: ${said}`].join("\n");
 }
 
 test("real FFmpeg: videos, silence and the slate join into one unbroken stream", { skip, timeout: 120_000 }, async (t) => {
@@ -45,7 +56,8 @@ test("real FFmpeg: videos, silence and the slate join into one unbroken stream",
 
   // What the relay would receive, recorded to a file instead.
   const recorded = join(dir, "relay.ts");
-  const output = new RelayOutput(settings, log, { destination: recorded });
+  const senderSaid: string[] = [];
+  const output = new RelayOutput(settings, log, { destination: recorded, onSenderLine: (l) => senderSaid.push(l) });
   await output.start();
   const forever = new AbortController().signal;
   const full = await output.play({ kind: "file", file: normal, offset: 0, audio: true }, forever);
@@ -64,6 +76,7 @@ test("real FFmpeg: videos, silence and the slate join into one unbroken stream",
   // About 3 + 1.5 + 3 + 1 seconds, on one clock that never goes back or jumps.
   for (const track of ["v", "a"] as const) {
     const ts = times(recorded, track);
+    assert.ok(ts.length > 30, `${track}: only ${ts.length} packets recorded\n${describe(recorded)}\nsender said: ${senderSaid.slice(-10).join(" | ")}`);
     const span = ts.at(-1)! - ts[0]!;
     assert.ok(span > 7 && span < 10.5, `${track}: ${span.toFixed(2)}s recorded`);
     for (let i = 1; i < ts.length; i++) {
