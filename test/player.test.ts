@@ -57,7 +57,7 @@ function setup(t: TestContext, files: Record<string, Behaviour>, store = memoryS
     library: new Library(root),
     output,
     log,
-    probe: async () => 100,
+    probe: async () => ({ duration: 100, audio: true }),
     onAlive: () => {},
     pollMs: 5,
     retryMs: 40,

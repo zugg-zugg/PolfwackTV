@@ -3,6 +3,7 @@ import type { Library } from "../core/library.ts";
 import type { Log } from "../core/log.ts";
 import type { PlayerState, Store } from "../core/store.ts";
 import { endedEarly, MediaError, SYSTEMIC_STREAK } from "./failures.ts";
+import type { MediaInfo } from "./ffmpeg.ts";
 import type { Output, Source } from "./output.ts";
 
 const SAVE_EVERY_S = 5;
@@ -15,8 +16,8 @@ export interface PlayerDeps {
   library: Library;
   output: Output;
   log: Log;
-  /** Returns the length in seconds (null if unknown). Throws MediaError if unplayable. */
-  probe: (file: string) => Promise<number | null>;
+  /** Reads the length and tracks. Throws MediaError if unplayable. */
+  probe: (file: string) => Promise<MediaInfo>;
   /** Called regularly while the loop is making progress. */
   onAlive: (status: string) => void;
   pollMs?: number;
@@ -60,7 +61,7 @@ export class Player {
     let saved = position;
     try {
       const file = library.absolute(path);
-      const duration = await this.#d.probe(file);
+      const { duration, audio } = await this.#d.probe(file);
       store.saveProgress(playId, position, duration);
       log.info({ path, position }, "playing");
       if (store.queue().length === 0) await this.#refill(now);
@@ -71,7 +72,7 @@ export class Player {
       };
       const start = position;
       const reached = await this.#show(
-        { kind: "file", file, offset: start },
+        { kind: "file", file, offset: start, audio },
         stop,
         "playing",
         changed,

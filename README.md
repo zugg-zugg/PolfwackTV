@@ -1,14 +1,12 @@
 # Discord media streamer
 
-Streams a folder of videos into a Discord voice channel around the clock, controlled by slash commands and a web page. It runs in three Docker containers: a normal bot for the commands, a streamer that logs in as a separate user account, and the web page.
-
-> **Account risk.** Discord doesn't let bots send video, so the streamer automates a user account. [Discord's rules forbid this](https://support.discord.com/hc/articles/115002192352) and it can terminate the account. Use a separate account you can afford to lose, never your own. [ARCHITECTURE.md](ARCHITECTURE.md) covers the alternatives.
+Streams a folder of videos around the clock to PolfwackTV, a watch page for your Discord server, controlled by slash commands and a web page. It runs in four Docker containers: a normal bot for the commands, a streamer that sends one video stream to a relay on your VPS, the watch portal, and the web page. The relay serves the video to everyone watching, so your home upload carries one stream.
 
 ## What you need
 
 - An always-on Linux machine (x64 or arm64) with Docker and Docker Compose, ideally the one that stores your videos
 - Permission to add bots to your Discord server
-- A second Discord account for streaming
+- A VPS for the relay, on the same Tailscale network as this machine. Set it up with [relay/README.md](relay/README.md).
 
 Your videos must be readable by user ID 1000, which the containers run as.
 
@@ -23,18 +21,7 @@ Your videos must be readable by user ID 1000, which the containers run as.
 
 The only permission it needs is **View Channels**, including on the voice channel.
 
-### 2. Prepare the streaming account
-
-1. Create the account, verify its email and phone, and turn on 2FA.
-2. Join it to your server. On the voice channel, allow it **View Channel**, **Connect**, **Speak** and **Video**.
-3. Log in to it at discord.com in a private browser window, completing 2FA or any captcha.
-4. Press F12 and open the **Network** tab. Click any channel, then select a request to `discord.com/api`.
-5. Under **Request Headers**, copy the value of **Authorization**. That is the token.
-6. Close the window **without logging out**. Logging out or changing the password cancels the token.
-
-The token gives full access to the account. Treat it like a password.
-
-### 3. Configure
+### 2. Configure
 
 ```sh
 cp .env.example .env
@@ -44,9 +31,9 @@ mkdir -p playlists && chown 1000:1000 playlists
 
 Fill in `.env`, including a `WEB_PASSWORD` of at least 12 characters. To copy server, channel and role IDs, turn on **Developer Mode** in Discord's Advanced settings, then right-click the item.
 
-`config/config.json` holds the vote threshold and video quality. `voteSkipRatio` is the share of people in the channel who must vote to skip. Discord limits accounts without Nitro to 720p at 30 fps. After a change, run `docker compose restart`.
+`config/config.json` holds the vote threshold and video quality. `voteSkipRatio` is the share of people watching who must vote to skip. The video settings control the one stream sent to the relay; 720p at 30 fps and 2500 kbps suits most home uploads. After a change, run `docker compose restart`.
 
-### 4. Start
+### 3. Start
 
 ```sh
 docker compose build
@@ -55,11 +42,11 @@ docker compose up -d
 docker compose logs -f
 ```
 
-The second command tests the image with real FFmpeg. The logs should show `ready` from the bot, `live` from the streamer and `web page ready`. Then open `http://<server>:8095` (or your `WEB_PORT`).
+The second command tests the image with real FFmpeg. The logs should show `ready` from the bot, `sending to the relay` from the streamer and `web page ready`. Then open `http://<server>:8095` (or your `WEB_PORT`).
 
 ### On Unraid
 
-This runs in Unraid's own Docker, without a VM. It needs the **Docker Compose Manager** plugin from Community Apps, and these differences from steps 3 and 4.
+This runs in Unraid's own Docker, without a VM. It needs the **Docker Compose Manager** plugin from Community Apps, and these differences from steps 2 and 3.
 
 1. **Copy the project over.** On your PC, in PowerShell, pack it without `node_modules`. Then copy it into the `appdata` share, over the network share or with `scp` to `root@<server>:/mnt/user/appdata/`:
    ```powershell
@@ -74,7 +61,7 @@ This runs in Unraid's own Docker, without a VM. It needs the **Docker Compose Ma
    mkdir data playlists && chown 1000:1000 data playlists
    ```
 
-2. **Fill in `.env`** as in step 3, with these two paths:
+2. **Fill in `.env`** as in step 2, with these two paths:
    ```sh
    MEDIA_PATH=/mnt/user/media
    DATA_PATH=/mnt/POOL/appdata/discord-streamer/data
@@ -82,7 +69,7 @@ This runs in Unraid's own Docker, without a VM. It needs the **Docker Compose Ma
    ```
    Point `MEDIA_PATH` at the whole share, then choose which folders in it make up the library on the web page's **Settings** page. For `DATA_PATH`, replace `POOL` with the pool that holds `appdata` (for example `m2cache`). The database must use the pool's path, not `/mnt/user`, which is unreliable for databases. `PLAYLISTS_PATH` can be any share, such as `/mnt/user/media/playlists`, if you want to open the playlists from your PC.
 
-3. **Build and start it** from the same terminal, with the commands in step 4.
+3. **Build and start it** from the same terminal, with the commands in step 3.
 
 4. **Make it start with Unraid.** In the **Docker** tab, under **Compose**, add a stack named exactly `discord-streamer`. Under its advanced settings, point it at `/mnt/user/appdata/discord-streamer`, then turn on **Autostart**. A different stack name would create a second, empty copy of the containers.
 
@@ -158,8 +145,6 @@ Set `CERTS_PATH=./certs` (on Unraid, the full path), `WEB_TLS_CERT=/certs/web.cr
 
 PolfwackTV is a watch page for the server, styled as a desktop called PolfOS 2000. Members log in with Discord, and only those with the watcher role get in. The video comes from the relay (see [relay/README.md](relay/README.md)). What plays is still controlled from Discord.
 
-> **Not live yet.** The streamer still sends to Discord Go Live. Until it is switched to send to the relay, the page shows "between shows". Everything else works: login, what's playing, coming up, voting and Help.
-
 ### Set it up
 
 1. **OAuth2 in the Developer Portal.** Open the same application as the bot, then **OAuth2**.
@@ -168,12 +153,12 @@ PolfwackTV is a watch page for the server, styled as a desktop called PolfOS 200
    - Press **Reset Secret** and copy it into `DISCORD_CLIENT_SECRET`. Treat it like a password.
 2. **Watcher role.** In Discord, turn on **Developer Mode** (User Settings > Advanced). Then go to Server Settings > Roles, right-click the role that may watch, choose **Copy Role ID**, and put it in `WATCHER_ROLE_ID`.
 3. **Control channel (optional).** Right-click the text channel, choose **Copy Channel ID**, and put it in `CONTROL_CHANNEL_ID`.
-4. **The rest of `.env`.** Set `PORTAL_PUBLIC_URL=https://watch.polfwack.com` and `STREAM_URL=https://relay.polfwack.com:8443/live/index.m3u8`.
+4. **The rest of `.env`.** Set `PORTAL_PUBLIC_URL=https://watch.polfwack.com` and `STREAM_URL=https://relay.polfwack.com:8443/live/index.m3u8`. Set `RELAY_SRT_URL=srt://<VPS Tailscale IP>:8890`, the address from step 1 of the relay setup. The streamer signs its own publish token with the portal's key, so it needs nothing else.
 5. **Start it** with `docker compose up -d --build`. The portal log shows `portal ready`:
    ```sh
    docker compose logs portal
    ```
-6. **Cloudflare tunnel.** In Cloudflare Zero Trust, open **Networks > Tunnels**, then your tunnel and **Public Hostname**. Add `watch` on `polfwack.com`, type **HTTP**, URL `<server's LAN address>:8096`. Do not put Cloudflare Access in front of it: the portal has its own Discord login.
+6. **Cloudflare tunnel.** In Cloudflare Zero Trust, open **Networks > Tunnels**, then your tunnel and **Public Hostname**. Add `watch` on `polfwack.com`, type **HTTP**, URL `127.0.0.1:8096` if cloudflared runs on the same machine with host networking (otherwise `<server's LAN address>:8096`). Cloudflare creates the DNS record itself. With cloudflared on the same machine, also set `PORTAL_BIND=127.0.0.1` so the portal isn't reachable on your network directly. Do not put Cloudflare Access in front of it: the portal has its own Discord login.
 7. **Trusted proxy.** Open `https://watch.polfwack.com` and log in. In `docker compose logs portal`, the line `portal: logged in` shows an `address`. That is the tunnel's address as the portal sees it. Put it in `PORTAL_TRUSTED_PROXIES` and run `docker compose up -d`. After that, logins show the viewer's real address. This matters for the login rate limit, which would otherwise treat all viewers as one.
 8. **Logos.** Put your logos at `src/portal/public/img/PWTV.png` and `src/portal/public/img/PWTV-XMAS.png`, then rebuild with `docker compose up -d --build`. Until then, a placeholder marked "LOGO HERE" shows. Square or wide PNGs with transparent backgrounds work best.
 
@@ -208,14 +193,14 @@ PolfwackTV is a watch page for the server, styled as a desktop called PolfOS 200
 
 ## Before you rely on it
 
-Nothing here has been tested against a live Discord stream. While watching the stream, check that:
+The joins between videos are tested with real FFmpeg (step 3), but not yet through the relay. While watching on the portal, check that:
 
-- [ ] one video changes to the next without the stream closing
+- [ ] one video changes to the next without the player stalling or reloading
 - [ ] sound and picture stay together, including after a video with no sound
 - [ ] it resumes after a 10-minute `/pause`
 - [ ] `docker compose restart bot` and `docker compose restart web` don't interrupt the stream
 - [ ] `docker compose restart streamer` resumes the same video at the same place
-- [ ] it comes back after you unplug the network for a minute
+- [ ] it comes back after you unplug the network for a minute, or restart the relay
 - [ ] it runs for 24 hours
 
 ## Maintenance
@@ -229,20 +214,13 @@ Nothing here has been tested against a live Discord stream. While watching the s
 
 The queue, playlists and flags are kept in `DATA_PATH`, or in the `data` volume if that isn't set. **With the volume, `docker compose down -v` deletes them.**
 
-If streaming stops working after a Discord change, look for a new version of `@dank074/discord-video-stream`. Set it in `package.json`, then update the lockfile and rebuild:
-
-```sh
-docker run --rm -v "$PWD":/app -w /app node:26 npm install --package-lock-only
-docker compose up -d --build
-```
-
-Repeat the checklist above afterwards, because `src/streamer/discord-output.ts` relies on private parts of that library.
-
 ## Problems
 
 | Symptom | Cause |
 |---|---|
-| Streamer unhealthy, "user token rejected" | The token was cancelled. Repeat steps 3 to 6 of "Prepare the streaming account", update `.env`, run `docker compose up -d`. |
+| Streamer log: "relay connection lost" with `Connection setup failure` or `timed out` | Unraid can't reach the relay. Check `tailscale ping <VPS Tailscale IP>` from Unraid, that `RELAY_SRT_URL` uses the VPS's Tailscale address, and that the relay is running. The streamer retries by itself, waiting longer each time. |
+| Streamer log: "relay connection lost" with `Connection rejected` | The relay refused the publish token. On the VPS, `docker compose logs mediamtx` says why. The relay must be in normal mode (relay README, step 7), and the portal must be reachable at `https://watch.polfwack.com/.well-known/jwks.json`. If you deleted `portal-signing-key.pem`, restart the relay so it fetches the new key. |
+| Portal says "between shows" while the streamer is up | The streamer log should show `sending to the relay` and then `playing`. If it does, check the relay logs for `is publishing to path 'live'`. |
 | Web page says "WEB_PASSWORD too short" | Set a password of at least 12 characters in `.env`, then `docker compose up -d` |
 | Web container unhealthy, "security settings are wrong" | `docker compose logs web` names the setting. Certificate files must exist under `CERTS_PATH` and be readable by user 1000. |
 | Web page answers "doesn't answer to that host name" | Add the name or address in the browser's address bar to `WEB_ALLOWED_HOSTS` |

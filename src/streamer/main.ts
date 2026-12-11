@@ -1,15 +1,21 @@
 import { beat, waitBeating } from "../core/heartbeat.ts";
-import { databaseFile, env, loadSettings, mediaDir, snowflake } from "../core/config.ts";
+import { databaseFile, env, loadSettings, mediaDir } from "../core/config.ts";
+import { loadSigningKey, relayToken, STREAM_PATH } from "../core/jwt.ts";
 import { Library } from "../core/library.ts";
 import { createLog } from "../core/log.ts";
 import { Store } from "../core/store.ts";
-import { DiscordOutput } from "./discord-output.ts";
 import { connectDelay } from "./failures.ts";
 import { probe } from "./ffmpeg.ts";
 import { Player } from "./player.ts";
+import { RelayOutput } from "./relay-output.ts";
 
 /** Running this long counts as recovered. */
 const STABLE_MS = 5 * 60_000;
+/**
+ * The relay checks the publish token when the stream connects. A new process,
+ * and so a new token, starts after every lost connection.
+ */
+const PUBLISH_TOKEN_TTL_S = 30 * 24 * 3600;
 
 const log = createLog("streamer");
 beat(true, "starting");
@@ -23,11 +29,13 @@ process.on("uncaughtException", die);
 process.on("unhandledRejection", die);
 
 const settings = loadSettings();
-const token = env("STREAMER_USER_TOKEN");
-const guildId = snowflake("GUILD_ID");
-const channelId = snowflake("VOICE_CHANNEL_ID");
+const relay = relayUrl(env("RELAY_SRT_URL"));
+const key = loadSigningKey(env("SIGNING_KEY_FILE", "/data/portal-signing-key.pem"));
+const token = relayToken(key, "streamer", [{ action: "publish", path: STREAM_PATH }], PUBLISH_TOKEN_TTL_S);
+// MediaMTX takes the token as the password in the stream ID.
+relay.search = `streamid=publish:${STREAM_PATH}:streamer:${token}&pkt_size=1316`;
 const store = new Store(databaseFile());
-const output = new DiscordOutput(settings, log);
+const output = new RelayOutput(settings, log, { destination: relay.toString(), secret: token });
 
 const stop = new AbortController();
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
@@ -54,25 +62,9 @@ if (delay > 0) {
 }
 
 store.reportStreamer("connecting");
-// connect() has its own time limits, which add up to more than the heartbeat allows.
-const connecting = setInterval(() => beat(true, "connecting"), 5_000);
-let userId: string;
-try {
-  userId = await output.connect(token, guildId, channelId);
-} catch (error) {
-  if ((error as { code?: string }).code === "TOKEN_INVALID") {
-    // Retrying a rejected token can only make things worse. Wait for the owner.
-    log.fatal("Discord rejected STREAMER_USER_TOKEN: update .env, then run docker compose up -d");
-    store.reportStreamer("login rejected");
-    store.setCrashes(0);
-    while (!stop.signal.aborted) await waitBeating(60_000, false, "user token rejected");
-    process.exit(0);
-  }
-  throw error;
-} finally {
-  clearInterval(connecting);
-}
-log.info({ userId }, "live");
+await output.start();
+log.info({ relay: `${relay.protocol}//${relay.host}` }, "sending to the relay");
+
 store.streamerStarted();
 setTimeout(() => store.setCrashes(0), STABLE_MS).unref();
 
@@ -89,11 +81,20 @@ const player = new Player({
     if (status === lastStatus && Date.now() - reported < 5_000) return;
     lastStatus = status;
     reported = Date.now();
-    store.reportStreamer(status, userId);
+    store.reportStreamer(status);
   },
 });
 await player.run(stop.signal);
 store.reportStreamer("stopped");
-output.disconnect();
+await output.stop();
 store.close();
-setTimeout(() => process.exit(0), 500); // let the leave message go out
+process.exit(0);
+
+/** The relay's stream input, e.g. srt://100.64.0.1:8890. */
+function relayUrl(value: string): URL {
+  const url = new URL(value);
+  if (url.protocol !== "srt:" || !url.port || url.pathname.replace("/", "") || url.search) {
+    throw new Error(`RELAY_SRT_URL must look like srt://<VPS Tailscale IP>:8890, not "${value}"`);
+  }
+  return url;
+}
