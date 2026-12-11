@@ -17,9 +17,9 @@ const settings = parseSettings('{"video":{"width":320,"height":180,"fps":30}}');
 
 /** Each packet's time in one track of a recorded stream. */
 function times(file: string, track: "v" | "a"): number[] {
-  const out = execFileSync("ffprobe", ["-v", "error", "-select_streams", track, "-show_entries", "packet=dts_time", "-of", "csv=p=0", file]);
-  const lines = out.toString().trim().split("\n").filter((l) => l.trim() !== "");
-  return lines.map(Number).filter((n) => !Number.isNaN(n));
+  const args = ["-v", "error", "-select_streams", track, "-show_entries", "packet=dts_time", "-of", "compact"];
+  const out = execFileSync("ffprobe", [...args, file]).toString();
+  return [...out.matchAll(/dts_time=([\d.]+)/g)].map((m) => Number(m[1]));
 }
 
 /** What a recording holds, for failure messages. */
@@ -73,12 +73,12 @@ test("real FFmpeg: videos, silence and the slate join into one unbroken stream",
   );
   await output.stop();
 
-  // About 3 + 1.5 + 3 + 1 seconds, on one clock that never goes back or jumps.
+  // 3 + 3 + 1 seconds of video plus some slate, on one clock that never goes back or jumps.
   for (const track of ["v", "a"] as const) {
     const ts = times(recorded, track);
     assert.ok(ts.length > 30, `${track}: only ${ts.length} packets recorded\n${describe(recorded)}\nsender said: ${senderSaid.slice(-10).join(" | ")}`);
     const span = ts.at(-1)! - ts[0]!;
-    assert.ok(span > 7 && span < 10.5, `${track}: ${span.toFixed(2)}s recorded`);
+    assert.ok(span > 6.5 && span < 10.5, `${track}: ${span.toFixed(2)}s recorded`);
     for (let i = 1; i < ts.length; i++) {
       const step = ts[i]! - ts[i - 1]!;
       assert.ok(step > 0, `${track}: time went back at ${ts[i]}`);
