@@ -393,7 +393,9 @@ function openApp(id, spec = APPS[id]) {
   if (!spec) return id === "im" ? im?.openList() : undefined;
   if (spec.focus !== false) sound.open();
   const app = spec.create();
-  const [w, ht] = spec.size;
+  // The size this app was last resized to, if any.
+  const saved = JSON.parse(localStorage.getItem(`pwtv.size.${id.split(":")[0]}`) ?? "null");
+  const [w, ht] = Array.isArray(saved) ? saved : spec.size;
   const area = desktop.getBoundingClientRect();
   const width = Math.min(w, area.width - 20);
   const height = Math.min(ht, area.height - 20);
@@ -416,6 +418,7 @@ function openApp(id, spec = APPS[id]) {
   el.style.top = `${Math.max(0, (area.height - height) / 2 + offset - 30)}px`;
   el.addEventListener("animationend", () => el.classList.remove("opening"), { once: true });
   draggable(el, titlebar, id);
+  resizable(el, id);
 
   const task = h("button", { class: "task", type: "button", onclick: () => taskClick(id) }, spec.icon(), h("span", {}, spec.title));
   tasks.append(task);
@@ -518,6 +521,50 @@ function draggable(el, handle, id) {
     handle.addEventListener("pointermove", move);
     handle.addEventListener("pointerup", up);
   });
+}
+
+/** Edges and corners that resize the window, like XP. */
+const MIN_W = 280;
+const MIN_H = 160;
+function resizable(el, id) {
+  for (const edge of ["n", "s", "e", "w", "ne", "nw", "se", "sw"]) {
+    const grip = h("div", { class: `rz rz-${edge}`, "aria-hidden": "true" });
+    grip.addEventListener("pointerdown", (e) => {
+      if (el.classList.contains("maximized") || e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      focusWindow(id);
+      const area = desktop.getBoundingClientRect();
+      const start = { x: e.clientX, y: e.clientY, left: el.offsetLeft, top: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight };
+      grip.setPointerCapture(e.pointerId);
+      el.classList.add("resizing");
+      const move = (ev) => {
+        const dx = ev.clientX - start.x;
+        const dy = ev.clientY - start.y;
+        if (edge.includes("e")) el.style.width = `${Math.max(MIN_W, Math.min(area.width - start.left, start.w + dx))}px`;
+        if (edge.includes("s")) el.style.height = `${Math.max(MIN_H, Math.min(area.height - start.top, start.h + dy))}px`;
+        if (edge.includes("w")) {
+          const width = Math.max(MIN_W, Math.min(start.w + start.left, start.w - dx));
+          el.style.width = `${width}px`;
+          el.style.left = `${start.left + start.w - width}px`;
+        }
+        if (edge.includes("n")) {
+          const height = Math.max(MIN_H, Math.min(start.h + start.top, start.h - dy));
+          el.style.height = `${height}px`;
+          el.style.top = `${start.top + start.h - height}px`;
+        }
+      };
+      const up = () => {
+        grip.removeEventListener("pointermove", move);
+        grip.removeEventListener("pointerup", up);
+        el.classList.remove("resizing");
+        localStorage.setItem(`pwtv.size.${id.split(":")[0]}`, JSON.stringify([el.offsetWidth, el.offsetHeight]));
+      };
+      grip.addEventListener("pointermove", move);
+      grip.addEventListener("pointerup", up);
+    });
+    el.append(grip);
+  }
 }
 
 // ---------------------------------------------------------------- Start menu

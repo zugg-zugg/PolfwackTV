@@ -28,6 +28,8 @@ export function createAdmin({ onSignedOut }) {
   let closed = false;
   /** On the Now Playing tab: redraws what's on air without touching the search box. */
   let refreshNow = null;
+  /** The folder last browsed, kept when the playlist view redraws. */
+  let browseDir = "";
 
   const say = (text, bad = false) => {
     message.textContent = text;
@@ -248,6 +250,40 @@ export function createAdmin({ onSignedOut }) {
     },
   };
 
+  // ---- browsing the library's folders, to add one to a playlist ----
+
+  /** Adds every video in a folder, and its subfolders, to the playlist at the end. */
+  function folderBrowser(playlistName) {
+    const box = h("div", { class: "cp-folders" });
+    let dir = browseDir;
+    const addFolder = async (folder, videos) => {
+      if (videos > 200 && !confirm(`Add all ${videos} videos in ${folder} to ${playlistName}?`)) return;
+      await act("/api/admin/playlists/append-folder", { name: playlistName, folder }, (r) => `Added ${r.added} videos from ${folder}.`);
+    };
+    const open = async (next) => {
+      const r = await load(`/api/admin/folders?dir=${encodeURIComponent(next)}`);
+      if (!r) return;
+      dir = browseDir = r.dir;
+      const parts = dir === "" ? [] : dir.split("/");
+      fill(box,
+        h("div", { class: "cp-crumbs" },
+          h("button", { class: "link", type: "button", onclick: () => open("") }, "Library"),
+          parts.map((part, i) => [" › ", h("button", { class: "link", type: "button", onclick: () => open(parts.slice(0, i + 1).join("/")) }, part)])),
+        dir !== ""
+          ? h("div", { class: "im-row cp-left" },
+              h("button", { class: "btn primary", type: "button", onclick: () => addFolder(dir, r.videos) }, `Add all ${r.videos} videos in this folder`))
+          : null,
+        r.folders.length === 0 ? h("p", { class: "muted" }, r.here ? `No more folders here, just ${r.here} videos.` : "No folders here.") : h("ul", { class: "cp-list" },
+          r.folders.map((f) => h("li", {},
+            h("button", { class: "link cp-grow cp-folder", type: "button", onclick: () => open(f.path) }, `📁 ${f.name}`),
+            h("small", { class: "muted" }, `${f.videos} videos`),
+            h("button", { class: "btn", type: "button", onclick: () => addFolder(f.path, f.videos) }, "Add all")))),
+      );
+    };
+    void open(dir);
+    return box;
+  }
+
   // ---- one playlist, opened from the Playlists tab ----
 
   async function openPlaylist(name) {
@@ -278,7 +314,9 @@ export function createAdmin({ onSignedOut }) {
           h("ol", { class: "cp-list" }, p.items.map((v, i) => h("li", {},
             h("span", { class: "cp-grow", title: v.path }, v.title),
             fixed ? null : h("button", { class: "btn", type: "button", onclick: () => act("/api/admin/playlists/remove-item", { name: p.name, index: i }) }, "Remove"))))),
-        fixed ? null : h("fieldset", { class: "group" }, h("legend", {}, "Add videos"),
+        fixed ? null : h("fieldset", { class: "group" }, h("legend", {}, "Add a whole folder"),
+          folderBrowser(p.name)),
+        fixed ? null : h("fieldset", { class: "group" }, h("legend", {}, "Add single videos"),
           searchBox((v) => act("/api/admin/playlists/append", { name: p.name, paths: [v.path] }, `Added ${v.title}.`), "Add")),
       );
     };
