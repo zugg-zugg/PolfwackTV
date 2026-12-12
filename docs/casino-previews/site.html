@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Polfwack Casino: site preview</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:16px;background:#3a6ea5;font:12px Tahoma,Verdana,sans-serif}
+.cap{color:#fff;font-weight:bold;margin:0 0 6px}
+.win{width:1180px;border:1px solid #0831d9;border-radius:8px 8px 0 0;overflow:hidden;background:#ece9d8;box-shadow:2px 3px 10px #0006;margin-bottom:26px}
+.tb{background:linear-gradient(#0997ff,#0053ee 8%,#0050ee 40%,#06f 88%,#003dd7);color:#fff;font:bold 13px Trebuchet MS;padding:5px 6px;display:flex;gap:4px;align-items:center;text-shadow:1px 1px #0f1089}
+.tb span{flex:1}.tb i{width:21px;height:21px;border-radius:3px;border:1px solid #fff;background:linear-gradient(#3c8cff,#1757d8);font:bold 12px/19px Tahoma;text-align:center;font-style:normal}.tb i.x{background:linear-gradient(#e78c6c,#c4401a)}
+.menu{padding:3px 8px;border-bottom:1px solid #aca899}.menu u{margin-right:14px;text-decoration:none}
+.tools{display:flex;gap:14px;align-items:center;padding:4px 8px;border-bottom:1px solid #aca899}
+.tools b{font-weight:normal;display:flex;gap:4px;align-items:center}
+.dot{width:20px;height:20px;border-radius:50%;display:inline-block}
+.addr{display:flex;gap:6px;align-items:center;padding:3px 8px;border-bottom:1px solid #aca899;color:#666}
+.addr div{flex:1;background:#fff;border:1px solid #7f9db9;padding:2px 4px;color:#000}
+.page{background:#0a1f6b;padding:6px;color:#fff}
+.banner{height:120px;border-radius:4px;background:radial-gradient(ellipse at 30% 40%,#2a62e8,#0b2a8a 60%,#061a5c);display:flex;align-items:center;justify-content:space-between;padding:0 30px;position:relative;overflow:hidden;border:2px solid #4a7cff}
+.logo{font:italic 900 58px/1 "Arial Black",Impact,sans-serif;color:#e8eefc;letter-spacing:-2px;text-shadow:0 3px 0 #6a7fb0,0 6px 8px #000a;-webkit-text-stroke:1px #2a3f80}
+.logo small{display:block;font-size:30px;color:#ffc61a;text-align:right;margin-top:-6px;text-shadow:0 2px 0 #8a5a00,0 4px 6px #0008;-webkit-text-stroke:1px #6a4300}
+.slogan{font:italic bold 26px Trebuchet MS;color:#fff;transform:rotate(-6deg);text-shadow:2px 2px 0 #001a6a}
+.chips{display:flex;gap:6px}
+.chip{width:46px;height:46px;border-radius:50%;border:6px dashed #fff;box-shadow:0 0 0 3px currentColor inset,0 4px 6px #0008}
+.nav{display:flex;gap:4px;margin:6px 0}
+.nav a{flex:1;text-align:center;padding:7px 0;font:bold 15px Arial Narrow,Arial;color:#fff;background:linear-gradient(#3b6fe8,#123fae 55%,#0a2d8a);border:1px solid #6d95ff;border-radius:4px;text-decoration:none}
+.nav a.on{color:#ffd400}
+.cols{display:grid;grid-template-columns:220px 1fr 240px;gap:6px}
+.box{background:linear-gradient(#173fae,#0b2672);border:1px solid #5b86ff;border-radius:6px;padding:0 0 8px;margin-bottom:6px}
+.box h3{margin:0 0 6px;padding:5px 10px;font:bold 18px Arial Narrow,Arial;background:linear-gradient(#2c5ce0,#143a9e);border-radius:6px 6px 0 0;color:#ffd400}
+.box h3.w{color:#fff}
+.box .in{padding:0 10px}
+.btn{display:block;width:100%;margin:6px 0;padding:6px;border-radius:5px;font:bold 15px Arial;text-align:center;border:1px solid}
+.gold{background:linear-gradient(#ffe46a,#ffb400);color:#2a1a00;border-color:#a06a00}
+.blue{background:linear-gradient(#5aa0ff,#1c5ee0);color:#fff;border-color:#0b3aa0}
+.list a{display:block;color:#fff;margin:4px 0;font-size:14px}
+.hero{height:230px;border:1px solid #5b86ff;border-radius:6px;background:radial-gradient(ellipse at 25% 60%,#3b7bff,#0b2a8a 70%);display:flex;align-items:center;gap:20px;padding:16px}
+.hero h1{margin:0;font:italic 900 34px Arial Black,Arial;color:#fff;text-shadow:0 3px 0 #0a1f6b}
+.hero h2{margin:6px 0 12px;font:italic bold 22px Trebuchet MS;color:#ffd400;text-shadow:2px 2px 0 #4a2a00}
+.games{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:0 8px}
+.g{border:1px solid #5b86ff;border-radius:6px;background:linear-gradient(#2a5ad8,#0b2672);text-align:center;padding:8px 4px}
+.g a{color:#fff;font:bold 16px Arial;display:block}.g a.p{color:#ffd400;font-size:13px}
+.g.soon{opacity:.5}
+.foot{display:flex;justify-content:space-between;padding:8px 10px 2px;color:#cfe}
+.foot a{color:#cfe;margin-right:12px}
+.status{display:flex;justify-content:space-between;padding:3px 8px;border-top:1px solid #aca899}
+/* plinkko page */
+.table{display:grid;grid-template-columns:230px 1fr;gap:6px}
+.panel label{display:block;margin:8px 0 2px;font-weight:bold}
+.panel input,.panel select{width:100%;font:13px Tahoma;padding:2px}
+.felt{border-radius:6px;background:radial-gradient(ellipse at top,#2e9f52,#0b5223);box-shadow:inset 0 0 0 3px #b8860b,inset 0 0 0 5px #5a3e00;padding:8px}
+.slots{display:flex;gap:2px}.slots div{flex:1;min-width:0;overflow:hidden;text-align:center;font:bold 10px Tahoma;padding:4px 0;border-radius:3px;color:#000}
+.hist{display:flex;gap:3px;margin-top:6px}.hist span{font:bold 11px Tahoma;padding:2px 5px;border-radius:3px;color:#000}
+table.bets{width:100%;border-collapse:collapse;font-size:12px}table.bets td{padding:2px 4px;border-bottom:1px solid #2d4fb0}
+.taskbar{width:1180px;height:34px;background:linear-gradient(#3168d5,#1941a5);display:flex;align-items:center;justify-content:flex-end;padding-right:8px;border-radius:0 0 4px 4px}
+.tray{background:linear-gradient(#0f8de8,#0b64c8);height:100%;padding:0 10px;display:flex;align-items:center;gap:10px;color:#fff;border-left:1px solid #0a3a9a}
+.vol{position:absolute;bottom:40px;right:60px;width:130px;background:#ece9d8;border:1px solid #808080;padding:8px;box-shadow:2px 2px 4px #0006;text-align:center;font-size:11px}
+</style></head><body>
+
+<div class="cap">C1. The casino opens as a site in a PolfNet Navigator window on the desktop. The account name is your Discord name.</div>
+<div class="win">
+ <div class="tb">🌐 <span>Polfwack Casino - Play Online Now! - PolfNet Navigator</span><i>_</i><i>□</i><i class="x">×</i></div>
+ <div class="menu"><u>File</u><u>Edit</u><u>View</u><u>Favorites</u><u>Tools</u><u>Help</u></div>
+ <div class="tools"><b><span class="dot" style="background:#2fb52f"></span>Back</b><b><span class="dot" style="background:#aaa"></span></b><b>✖</b><b>⟳</b><b>🏠</b><b>🔍 Search</b><b>⭐ Favorites</b></div>
+ <div class="addr">Address <div>http://www.polfwackcasino.com/</div> ➡ Go</div>
+ <div class="page">
+  <div class="banner">
+   <div class="chips"><div class="chip" style="color:#d22;background:#d22"></div><div class="chip" style="color:#1c4fe0;background:#1c4fe0"></div></div>
+   <div class="logo">Polfwack<small>CASINO</small></div>
+   <div class="chips"><div class="chip" style="color:#1a8a2a;background:#1a8a2a"></div><div class="chip" style="color:#111;background:#111"></div><div class="chip" style="color:#d22;background:#d22"></div></div>
+   <div class="slogan">Play Big.<br>Win Bigger!</div>
+  </div>
+  <div class="nav"><a class="on">🏠 Home</a><a>♠ Casino Games</a><a>📜 My Bets</a><a>✔ Provably Fair</a><a>🏆 Leaderboard</a><a>❓ Help</a></div>
+  <div class="cols">
+   <div>
+    <div class="box"><h3 class="w">My Account</h3><div class="in" style="text-align:center">
+      <div style="color:#ffd400;font:bold 18px Arial">Welcome Back!</div><div style="font-size:15px">Polfwacker</div>
+      <div style="display:flex;justify-content:space-between;margin:8px 0;font:bold 16px Arial"><span>Credits:</span><span style="color:#5dff5d">12,450</span></div>
+      <a class="btn gold">My Bets</a><a class="btn blue">Fairness Seeds</a>
+      <div style="font-size:11px;color:#bcd">Test credits until the January season.</div></div></div>
+    <div class="box"><h3 class="w">Game Categories</h3><div class="in list"><a>🔻 Plinkko</a><a style="opacity:.5">🂡 Blackjack (soon)</a><a style="opacity:.5">🎡 Roulette (soon)</a><a>⭐ All Games</a></div></div>
+   </div>
+   <div>
+    <div class="hero">
+     <svg width="230" height="190" viewBox="0 0 230 190"><defs><radialGradient id="pb" cx=".3" cy=".3"><stop offset="0" stop-color="#fff6b0"/><stop offset=".5" stop-color="#ff3030"/><stop offset="1" stop-color="#700"/></radialGradient></defs>
+      <rect x="10" y="5" width="210" height="180" rx="10" fill="#0b5223" stroke="#b8860b" stroke-width="4"/>
+      <g fill="#ddd" id="pegs"></g><circle cx="122" cy="88" r="8" fill="url(#pb)"/></svg>
+     <div><h1>Welcome to<br>Polfwack Casino!</h1><h2>Try Plinkko: up to 310× your bet!</h2><a class="btn gold" style="width:220px;font-size:20px">Play Plinkko ▶</a></div>
+    </div>
+    <div class="box" style="margin-top:6px"><h3 class="w">Featured Games</h3>
+     <div class="games"><div class="g"><div style="font-size:40px">🔻</div><a>Plinkko</a><a class="p">Play Now ▶</a></div>
+      <div class="g soon"><div style="font-size:40px">🂡</div><a>Blackjack</a><a class="p">Coming soon</a></div>
+      <div class="g soon"><div style="font-size:40px">🎡</div><a>Roulette</a><a class="p">Coming soon</a></div>
+      <div class="g soon"><div style="font-size:40px">🎲</div><a>Dice</a><a class="p">Coming soon</a></div></div></div>
+   </div>
+   <div>
+    <div class="box"><h3>📣 Latest News</h3><div class="in list"><a>⭐ Plinkko is open for testing!</a><a>⭐ Every drop is provably fair</a><a>⭐ Real credits arrive in January</a></div></div>
+    <div class="box"><h3>🏆 Biggest Wins Today</h3><div class="in list"><a>Polfwacker · 89.8× · +8,980</a><a>Someone · 27.9× · +1,395</a><a>Another · 9.33× · +466</a></div></div>
+    <div class="box"><h3>💬 Live Help</h3><div class="in"><div style="color:#5dff5d;font-weight:bold">Admins online now!</div><a style="color:#ffd400">Message them in PolfIM</a></div></div>
+   </div>
+  </div>
+  <div class="foot"><span><a>About</a><a>Responsible Play</a><a>Fairness</a><a>House Rules</a></span><span>© 2003 Polfwack Casino. Credits have no cash value.</span></div>
+ </div>
+ <div class="status"><span>🌐 Done</span><span>🌍 Internet</span></div>
+</div>
+
+<div class="cap">C2. Plinkko inside the same site. Auto-drop, bet history and the fairness link are on the page.</div>
+<div class="win" style="position:relative">
+ <div class="tb">🌐 <span>Plinkko - Polfwack Casino - PolfNet Navigator</span><i>_</i><i>□</i><i class="x">×</i></div>
+ <div class="addr">Address <div>http://www.polfwackcasino.com/games/plinkko.asp</div> ➡ Go</div>
+ <div class="page">
+  <div class="nav"><a>🏠 Home</a><a class="on">♠ Casino Games</a><a>📜 My Bets</a><a>✔ Provably Fair</a><a>🏆 Leaderboard</a><a>❓ Help</a></div>
+  <div class="table">
+   <div class="box panel"><h3>🔻 Plinkko</h3><div class="in">
+     <div style="font:bold 16px Arial">Credits: <span style="color:#5dff5d">12,450</span></div>
+     <label>Bet</label><div style="display:flex;gap:3px"><input value="100"><a class="btn blue" style="width:40px;margin:0;padding:2px;font-size:12px">½</a><a class="btn blue" style="width:40px;margin:0;padding:2px;font-size:12px">2×</a></div>
+     <label>Risk</label><select><option>High</option></select>
+     <label>Rows</label><select><option>16</option></select>
+     <a class="btn gold" style="font-size:20px;margin-top:12px">DROP! ▶</a>
+     <label>Auto-drop</label><div style="display:flex;gap:3px"><input value="50" title="drops"><input value="-2000" title="stop on loss"><input value="+5000" title="stop on win"></div>
+     <div style="font-size:10px;color:#bcd">drops · stop at loss · stop at win</div>
+     <a class="btn blue">Start Auto ▶</a></div></div>
+   <div>
+    <div class="felt"><svg width="100%" height="300" viewBox="0 0 520 300" id="board"></svg><div class="slots" id="slots"></div><div class="hist" id="hist"></div></div>
+    <div class="box" style="margin-top:6px"><h3 class="w">My last drops</h3><div class="in"><table class="bets">
+     <tr><td>12:04:31</td><td>100</td><td>16 · High</td><td>3.4×</td><td style="color:#5dff5d">+240</td><td><a style="color:#ffd400">Verify</a></td></tr>
+     <tr><td>12:04:29</td><td>100</td><td>16 · High</td><td>0.32×</td><td style="color:#ff8a8a">-68</td><td><a style="color:#ffd400">Verify</a></td></tr></table></div></div>
+   </div>
+  </div>
+ </div>
+ <div class="status"><span>🌐 Done · Seed hash 9f3c…e1 · Nonce 41</span><span>🌍 Internet</span></div>
+</div>
+<div style="position:relative;width:1180px">
+ <div class="cap">C3. Taskbar volume, like Windows: click the speaker for a master slider and mute; "Volume Mixer" opens per-app levels (System, PolfwackTV, Casino).</div>
+ <div class="vol">Volume<br><input type="range" orient="vertical" style="writing-mode:vertical-lr;direction:rtl;height:90px"><br><label><input type="checkbox"> Mute</label><br><a style="color:#00c">Volume Mixer…</a></div>
+ <div class="taskbar"><div class="tray">💬 🔊 <b>12:05 PM</b></div></div>
+</div>
+<script>
+const M=[310,89.8,27.9,9.33,3.4,1.36,0.61,0.32,0.22,0.32,0.61,1.36,3.4,9.33,27.9,89.8,310];
+const c=m=>m>=20?"#ff3b3b":m>=3?"#ff9a1f":m>=1?"#ffd400":"#9ee06b";
+let s='<defs><radialGradient id="g" cx=".3" cy=".3"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#9aa"/></radialGradient><radialGradient id="b" cx=".3" cy=".3"><stop offset="0" stop-color="#fff6b0"/><stop offset=".5" stop-color="#ff3030"/><stop offset="1" stop-color="#700"/></radialGradient></defs>';
+for(let r=0;r<16;r++)for(let i=0;i<=r+2;i++)s+=`<circle cx="${260+(i-(r+2)/2)*28}" cy="${12+r*18}" r="4" fill="url(#g)"/>`;
+s+='<circle cx="288" cy="146" r="8" fill="url(#b)"/>';
+document.getElementById("board").innerHTML=s;
+document.getElementById("slots").innerHTML=M.map(m=>`<div style="background:linear-gradient(#fff8,${c(m)})">${m}×</div>`).join("");
+document.getElementById("hist").innerHTML=[0.61,3.4,0.32,1.36,9.33,0.22,0.61].map(m=>`<span style="background:${c(m)}">${m}×</span>`).join("");
+let p="";for(let r=0;r<7;r++)for(let i=0;i<=r+2;i++)p+=`<circle cx="${115+(i-(r+2)/2)*22}" cy="${25+r*22}" r="3"/>`;document.getElementById("pegs").innerHTML=p;
+</script></body></html>
