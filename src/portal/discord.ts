@@ -27,6 +27,10 @@ export interface Member {
   name: string;
   avatar: string;
   roles: string[];
+  /** Boosts this server (premium_since is set). */
+  booster: boolean;
+  /** Has Discord Nitro (premium_type is not 0). */
+  nitro: boolean;
 }
 
 /** `denied`: Discord said no (token revoked, app removed). `unavailable`: try again later. */
@@ -83,6 +87,7 @@ export class Discord {
       nick?: string | null;
       avatar?: string | null;
       roles?: string[];
+      premium_since?: string | null;
       user?: { id: string; username: string; global_name?: string | null; avatar?: string | null };
     };
     if (!m.user) throw new DiscordError("unavailable", "Discord sent a member without a user");
@@ -91,7 +96,21 @@ export class Discord {
       name: m.nick || m.user.global_name || m.user.username,
       avatar: avatarUrl(this.#app.guildId, m.user.id, m.avatar ?? null, m.user.avatar ?? null),
       roles: m.roles ?? [],
+      booster: Boolean(m.premium_since),
+      nitro: await this.#nitro(accessToken),
     };
+  }
+
+  /** From /users/@me (identify scope). Only a badge, so any failure just means no. */
+  async #nitro(accessToken: string): Promise<boolean> {
+    try {
+      const res = await this.#fetch(`${this.#api}/users/@me`, { headers: { Authorization: `Bearer ${accessToken}` } });
+      if (!res.ok) return false;
+      const me = (await res.json()) as { premium_type?: number | null };
+      return Boolean(me.premium_type);
+    } catch {
+      return false;
+    }
   }
 
   /** Ends the app's access to the viewer's account. Best effort: errors are ignored. */

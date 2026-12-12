@@ -20,6 +20,9 @@ export interface Viewer {
   watchingAt: number | null;
   /** Holds the admin role (ADMIN_DISCORD_ROLE), as of the last check. */
   admin: boolean;
+  /** Discord Nitro, and boosting the server: casino badges and bonuses. */
+  nitro: boolean;
+  booster: boolean;
 }
 
 /** Login failed for a reason the viewer should see. */
@@ -97,6 +100,8 @@ export class Viewers {
       createdAt: now,
       checkedAt: now,
       admin: this.#isAdmin(member),
+      nitro: member.nitro,
+      booster: member.booster,
     });
     return { id, member };
   }
@@ -116,6 +121,8 @@ export class Viewers {
       avatar: s.avatar,
       watchingAt: s.watchingAt,
       admin: s.admin,
+      nitro: s.nitro,
+      booster: s.booster,
     };
     if (now - s.checkedAt < RECHECK_MS) return viewer;
     let running = this.#checking.get(hash);
@@ -143,8 +150,17 @@ export class Viewers {
         refreshToken: this.#seal(tokens.refreshToken),
         checkedAt: this.#now(),
         admin: this.#isAdmin(member),
+        nitro: member.nitro,
+        booster: member.booster,
       });
-      return { ...viewer, name: member.name, avatar: member.avatar, admin: this.#isAdmin(member) };
+      return {
+        ...viewer,
+        name: member.name,
+        avatar: member.avatar,
+        admin: this.#isAdmin(member),
+        nitro: member.nitro,
+        booster: member.booster,
+      };
     } catch (error) {
       if (error instanceof DiscordError && error.kind === "denied") return end("Discord ended the login");
       if (this.#now() - checkedAt < GRACE_MS) {

@@ -5,6 +5,8 @@ import { Library } from "../core/library.ts";
 import { loadSigningKey } from "../core/jwt.ts";
 import { createLog } from "../core/log.ts";
 import { Store } from "../core/store.ts";
+import { Casino } from "../casino/casino.ts";
+import { CasinoStore } from "../casino/store.ts";
 import { securityFromEnv } from "../web/security.ts";
 import { Discord } from "./discord.ts";
 import { createPortalServer } from "./server.ts";
@@ -75,6 +77,8 @@ const server = createPortalServer({
   security: c.security,
   tls: c.tls,
   logDir: c.logDir || undefined,
+  // Its own database: kept apart from the streamer's, and from the Discord economy until January.
+  casino: new Casino({ store: new CasinoStore(env("CASINO_DATABASE_FILE", "/data/casino.db")), log }),
   // Read-only, and only listed: the Control Panel searches it to build playlists.
   library: existsSync(mediaDir()) ? new Library(mediaDir(), () => store.libraryRoots()) : undefined,
 });

@@ -10,6 +10,8 @@ import Database from "better-sqlite3";
 import { parseSettings } from "../src/core/config.ts";
 import { loadSigningKey, relayToken } from "../src/core/jwt.ts";
 import { Store } from "../src/core/store.ts";
+import { Casino } from "../src/casino/casino.ts";
+import { CasinoStore } from "../src/casino/store.ts";
 import { Discord } from "../src/portal/discord.ts";
 import { createPortalServer, STREAM_TOKEN_TTL_S } from "../src/portal/server.ts";
 import { RECHECK_MS, Viewers } from "../src/portal/viewers.ts";
@@ -37,6 +39,8 @@ interface FakeUser {
   name: string;
   roles: string[];
   member: boolean;
+  nitro?: boolean;
+  booster?: boolean;
 }
 
 /** Discord's token and member endpoints, enough for the login flow. */
@@ -86,7 +90,11 @@ async function fakeDiscord(t: TestContext) {
       const u = users.get(req.headers.authorization!.replace("Bearer ", ""));
       if (!u) return json(401, { message: "401: Unauthorized" });
       if (!u.member) return json(404, { message: "Unknown Guild" });
-      return json(200, { nick: null, avatar: null, roles: u.roles, user: { id: u.id, username: u.name, global_name: u.name, avatar: null } });
+      return json(200, { nick: null, avatar: null, roles: u.roles, premium_since: u.booster ? "2026-01-01T00:00:00Z" : null, user: { id: u.id, username: u.name, global_name: u.name, avatar: null } });
+    }
+    if (req.url === "/users/@me") {
+      const u = users.get(req.headers.authorization!.replace("Bearer ", ""));
+      return u ? json(200, { id: u.id, username: u.name, premium_type: u.nitro ? 2 : 0 }) : json(401, {});
     }
     json(404, {});
   });
@@ -107,7 +115,7 @@ async function fakeDiscord(t: TestContext) {
   };
 }
 
-async function start(t: TestContext, adminRoleId?: string, media?: string[]) {
+async function start(t: TestContext, adminRoleId?: string, media?: string[], withCasino = false) {
   const discordFake = await fakeDiscord(t);
   // Not tempDir(): on Windows the database must be closed before its folder can go.
   const dir = mkdtempSync(join(tmpdir(), "portal-test-"));
@@ -128,6 +136,8 @@ async function start(t: TestContext, adminRoleId?: string, media?: string[]) {
     api: discordFake.api,
   });
   const key = loadSigningKey(join(dir, "key.pem"));
+  const casinoStore = withCasino ? new CasinoStore(":memory:") : undefined;
+  if (casinoStore) cleanup.push(() => casinoStore.close());
   const server = createPortalServer({
     store,
     discord,
@@ -139,6 +149,7 @@ async function start(t: TestContext, adminRoleId?: string, media?: string[]) {
     streamUrl: STREAM,
     now: () => clock.now,
     library: media && makeLibrary(dir, media),
+    casino: casinoStore && new Casino({ store: casinoStore, log, now: () => clock.now }),
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   cleanup.push(() => {
@@ -586,4 +597,49 @@ test("admins can browse the library's folders and add a whole one to a playlist"
   assert.deepEqual(added.json, { added: 3 });
   assert.deepEqual(store.playlistItems("Shows"), ["TV/Show/S1/E1.mkv", "TV/Show/S1/E2.mkv", "TV/Show/S2/E1.mkv"]);
   assert.equal((await call("/api/admin/playlists/append-folder", { cookie: admin, method: "POST", body: { name: "Shows", folder: "Nope" } })).status, 400);
+});
+
+test("the casino: Discord name and perks, starting chips, drops, and admin-only settings", async (t) => {
+  const ADMIN = "900000000000000009";
+  const { call, login, store } = await start(t, ADMIN, undefined, true);
+  const player = await login({ ...user("400000000000000004"), nitro: true, booster: true });
+  const admin = await login(user("500000000000000005", [ROLE, ADMIN]));
+
+  const lobby = (await call("/api/casino/enter", { method: "POST", cookie: player })).json;
+  assert.equal(lobby.me.name, "User 400000000000000004");
+  assert.equal(lobby.me.nitro, true);
+  assert.equal(lobby.me.booster, true);
+  assert.equal(lobby.me.balance, 20_000);
+  assert.equal(lobby.visits, 1);
+
+  const checkin = (await call("/api/casino/checkin", { method: "POST", cookie: player })).json;
+  assert.equal(checkin.bonus, 2000, "boosters get the extra bonus");
+
+  const table = (await call("/api/casino/plinkko", { cookie: player })).json;
+  assert.equal(table.tables.medium[10].length, 11);
+  const drop = (await call("/api/casino/plinkko/drop", { method: "POST", cookie: player, body: { amount: 100, rows: 10, risk: "medium" } })).json;
+  assert.equal(drop.path.length, 10);
+  assert.equal(drop.balance, 22_000 - 100 + drop.payout);
+  assert.equal((await call("/api/casino/plinkko/drop", { method: "POST", cookie: player, body: { amount: 10 ** 9, rows: 10, risk: "medium" } })).status, 409);
+  assert.equal((await call("/api/casino/plinkko/drop", { method: "POST", cookie: player, body: { amount: 1, rows: 20, risk: "medium" } })).status, 400);
+  const bets = (await call("/api/casino/bets", { cookie: player })).json;
+  assert.equal(bets[0].serverSeed, null, "the server seed stays secret until rotated");
+  await call("/api/casino/seeds/rotate", { method: "POST", cookie: player, body: {} });
+  assert.match((await call("/api/casino/bets", { cookie: player })).json[0].serverSeed, /^[0-9a-f]{64}$/);
+
+  for (const path of ["/api/admin/casino", "/api/admin/casino/events"]) assert.equal((await call(path, { cookie: player })).status, 403);
+  assert.equal((await call("/api/admin/casino/settings", { method: "POST", cookie: player, body: { maxPayout: 5 } })).status, 403);
+
+  const saved = await call("/api/admin/casino/settings", { method: "POST", cookie: admin, body: { startingCredits: 500, maxPayout: 1000 } });
+  assert.equal(saved.json.startingCredits, 500);
+  assert.equal((await call("/api/admin/casino/settings", { method: "POST", cookie: admin, body: { nope: 1 } })).status, 400);
+  const granted = await call("/api/admin/casino/grant", { method: "POST", cookie: admin, body: { userId: "400000000000000004", amount: 50, reason: "test" } });
+  assert.equal(granted.status, 200);
+  assert.deepEqual(store.adminLog(10).map((a) => a.action).sort(), ["casino grant", "casino setting", "casino setting"]);
+  const panel = (await call("/api/admin/casino", { cookie: admin })).json;
+  assert.equal(panel.players.length, 1);
+  assert.equal(panel.takings.all[0].bets, 1);
+  assert.deepEqual(panel.books.mismatched, []);
+  const events = (await call("/api/admin/casino/events?after=0", { cookie: admin })).json;
+  assert.ok(events.some((e: any) => e.type === "bet.settled" && e.data.ip));
 });

@@ -2,13 +2,58 @@ import { randomUUID } from "node:crypto";
 import type { Log } from "../core/log.ts";
 import { hashSeed, newClientSeed, newServerSeed } from "./fair.ts";
 import { drop, MAX_ROWS, MIN_ROWS, payoutTable, RISKS, type Risk } from "./plinkko.ts";
-import { type Bet, type CasinoStore, InsufficientFunds } from "./store.ts";
+import { type Bet, type CasinoStore, InsufficientFunds, type Player } from "./store.ts";
 
 export const DEFAULT_HOUSE_EDGE_BP = 100; // 1 %
 export const MAX_HOUSE_EDGE_BP = 1000;
 const CLIENT_SEED_MAX = 64;
 /** Per player, to stop scripts and double-clicks from flooding the books. */
 const BETS_PER_SECOND = 10;
+const DAY_MS = 24 * 3600_000;
+/** Seen in the casino this recently = online. */
+const ONLINE_MS = 5 * 60_000;
+/** One visit per player per this long, so refreshing doesn't count. */
+const VISIT_GAP_MS = 30 * 60_000;
+
+/** Settings admins change in the Control Panel, with their defaults. */
+export const CASINO_SETTINGS = {
+  houseEdgeBp: { default: DEFAULT_HOUSE_EDGE_BP, min: 0, max: MAX_HOUSE_EDGE_BP },
+  /** Largest payout one drop may pay. 0 = no limit (off). */
+  maxPayout: { default: 0, min: 0, max: 1e12 },
+  /** Seasons: credits each player starts the season with. */
+  startingCredits: { default: 20_000, min: 0, max: 1e12 },
+  /** Daily check-in: credits for everyone, extra for server boosters, and XP. */
+  checkinBonus: { default: 1_000, min: 0, max: 1e9 },
+  boosterBonus: { default: 1_000, min: 0, max: 1e9 },
+  checkinXp: { default: 100, min: 0, max: 1e6 },
+} as const;
+export type CasinoSetting = keyof typeof CASINO_SETTINGS;
+
+/** VIP levels by XP. XP comes from daily check-ins (boosters earn double). */
+export const VIP_LEVELS = [
+  { name: "Bronze", xp: 0 },
+  { name: "Silver", xp: 1_000 },
+  { name: "Gold", xp: 3_000 },
+  { name: "Platinum", xp: 7_500 },
+] as const;
+
+export function vipLevel(xp: number) {
+  let i = 0;
+  while (i + 1 < VIP_LEVELS.length && xp >= VIP_LEVELS[i + 1]!.xp) i++;
+  const next = VIP_LEVELS[i + 1];
+  return { level: VIP_LEVELS[i]!.name, xp, next: next ? { name: next.name, xp: next.xp } : null };
+}
+
+/** The UTC day, as 2026-12-12: check-ins reset at midnight UTC. */
+const utcDay = (t: number) => new Date(t).toISOString().slice(0, 10);
+
+export interface CasinoPlayer {
+  userId: string;
+  name: string;
+  avatar: string | null;
+  nitro: boolean;
+  booster: boolean;
+}
 
 /**
  * The casino's rules around the games: balances, seeds, limits, and a full
@@ -21,6 +66,7 @@ export class Casino {
   readonly #log: Log;
   readonly #now: () => number;
   readonly #recent = new Map<string, number[]>();
+  readonly #visits = new Map<string, number>();
 
   constructor(o: { store: CasinoStore; log: Log; now?: () => number }) {
     this.#store = o.store;
@@ -28,16 +74,136 @@ export class Casino {
     this.#now = o.now ?? Date.now;
   }
 
+  setting(key: CasinoSetting): number {
+    const v = this.#store.setting(key);
+    return typeof v === "number" ? v : CASINO_SETTINGS[key].default;
+  }
+
+  settings(): Record<CasinoSetting, number> {
+    return Object.fromEntries(Object.keys(CASINO_SETTINGS).map((k) => [k, this.setting(k as CasinoSetting)])) as Record<CasinoSetting, number>;
+  }
+
+  /** Changes a setting. `null` goes back to the default. */
+  setSetting(adminId: string, key: CasinoSetting, value: number | null): void {
+    const spec = CASINO_SETTINGS[key];
+    if (!spec) throw new CasinoError(400, "Unknown setting.");
+    const next = value ?? spec.default;
+    if (!Number.isSafeInteger(next) || next < spec.min || next > spec.max) throw new CasinoError(400, `${key} must be a whole number from ${spec.min} to ${spec.max}.`);
+    const before = this.setting(key);
+    this.#store.setSetting(key, next);
+    this.#event(`settings.${key}`, adminId, { key, before, after: next });
+  }
+
   houseEdgeBp(): number {
-    const v = this.#store.setting("houseEdgeBp");
-    return typeof v === "number" ? v : DEFAULT_HOUSE_EDGE_BP;
+    return this.setting("houseEdgeBp");
   }
 
   setHouseEdge(adminId: string, bp: number): void {
     if (!Number.isInteger(bp) || bp < 0 || bp > MAX_HOUSE_EDGE_BP) throw new CasinoError(400, `The house edge must be 0-${MAX_HOUSE_EDGE_BP / 100} %.`);
-    const before = this.houseEdgeBp();
-    this.#store.setSetting("houseEdgeBp", bp);
-    this.#event("settings.house_edge", adminId, { before, after: bp });
+    this.setSetting(adminId, "houseEdgeBp", bp);
+  }
+
+  // ---- players ----
+
+  /**
+   * Someone opened the casino. New players get the season's starting credits.
+   * Name, picture and perks are refreshed from Discord every time.
+   */
+  enter(p: CasinoPlayer, context: { ip?: string } = {}): void {
+    const t = this.#now();
+    const isNew = this.#store.tx(() => {
+      const isNew = this.#store.upsertPlayer(p, t);
+      const start = this.setting("startingCredits");
+      if (isNew && start > 0) this.#store.move(p.userId, start, "grant", "season-start", t);
+      return isNew;
+    });
+    if (isNew) this.#event("player.join", p.userId, { name: p.name, startingCredits: this.setting("startingCredits"), nitro: p.nitro, booster: p.booster, ip: context.ip });
+    const last = this.#visits.get(p.userId) ?? -Infinity;
+    if (t - last > VISIT_GAP_MS) {
+      this.#visits.set(p.userId, t);
+      const total = this.#store.bump("visits");
+      this.#event("site.visit", p.userId, { total, ip: context.ip });
+    }
+  }
+
+  /** What the lobby shows the player. */
+  lobby(userId: string) {
+    const t = this.#now();
+    const p = this.#store.player(userId);
+    const today = utcDay(t);
+    const stats = this.#store.dayStats(userId, t - DAY_MS);
+    const online = this.#store.online(t - ONLINE_MS);
+    const top = this.#store.topWins(t - DAY_MS, 5);
+    return {
+      me: p && {
+        name: p.name,
+        avatar: p.avatar,
+        nitro: p.nitro,
+        booster: p.booster,
+        balance: this.#store.balance(userId),
+        vip: vipLevel(p.xp),
+        streak: p.streak,
+        checkedInToday: p.checkinDay === today,
+        checkin: { bonus: this.setting("checkinBonus"), boosterBonus: this.setting("boosterBonus"), xp: this.setting("checkinXp") },
+        dropsToday: stats.drops,
+        bestTodayBp: stats.bestBp,
+      },
+      topWins: top,
+      online: { count: online.length, names: online.slice(0, 5).map((o) => o.name) },
+      visits: this.#store.counter("visits"),
+    };
+  }
+
+  /** Once per UTC day: the bonus, plus the booster bonus for server boosters, and XP. */
+  checkIn(userId: string): { bonus: number; xp: number; streak: number; balance: number } {
+    const t = this.#now();
+    const today = utcDay(t);
+    const yesterday = utcDay(t - DAY_MS);
+    const result = this.#store.tx(() => {
+      const p = this.#store.player(userId);
+      if (!p) throw new CasinoError(404, "Open the casino first.");
+      if (p.checkinDay === today) throw new CasinoError(409, "You've already checked in today. Come back tomorrow!");
+      const streak = p.checkinDay === yesterday ? p.streak + 1 : 1;
+      const bonus = this.setting("checkinBonus") + (p.booster ? this.setting("boosterBonus") : 0);
+      const xp = this.setting("checkinXp") * (p.booster ? 2 : 1);
+      this.#store.checkIn(userId, today, streak, xp);
+      const balance = bonus > 0 ? this.#store.move(userId, bonus, "grant", `checkin:${today}`, t) : this.#store.balance(userId);
+      return { bonus, xp, streak, balance, booster: p.booster };
+    });
+    this.#event("player.checkin", userId, result);
+    return result;
+  }
+
+  /** A player's bets, newest first, each with its seeds: the server seed only once it's revealed. */
+  bets(userId: string, limit: number, before?: number) {
+    const seeds = new Map<number, { serverHash: string; clientSeed: string; serverSeed: string | null }>();
+    return this.#store.bets(userId, limit, before).map((b) => {
+      let seed = seeds.get(b.seedId);
+      if (!seed) {
+        const s = this.#store.seed(b.seedId)!;
+        seed = { serverHash: s.serverHash, clientSeed: s.clientSeed, serverSeed: s.revealedAt === null ? null : s.serverSeed };
+        seeds.set(b.seedId, seed);
+      }
+      return { ...b, ...seed };
+    });
+  }
+
+  /** Every player and balance, for the Control Panel. */
+  players(): (Player & { balance: number; vip: string })[] {
+    return this.#store.players().map((p) => ({ ...p, vip: vipLevel(p.xp).level }));
+  }
+
+  /** Wagered, paid and the real edge, for the Control Panel. */
+  takings(sinceMs: number) {
+    return this.#store.takings(this.#now() - sinceMs).map((r) => ({ ...r, edge: r.wagered ? 1 - r.paid / r.wagered : 0 }));
+  }
+
+  events(afterId: number, limit: number) {
+    return this.#store.events(afterId, limit);
+  }
+
+  books() {
+    return this.#store.books();
   }
 
   /** Test credits, from an admin, until the January cutover to the real economy. */
@@ -111,6 +277,9 @@ export class Casino {
         this.#store.move(userId, -input.amount, "bet", `plinkko:${requestId}`, t);
         const nonce = this.#store.takeNonce(seed.id);
         const d = drop({ serverSeed: seed.serverSeed, clientSeed: seed.clientSeed, nonce }, input, edge);
+        const cap = this.setting("maxPayout");
+        const capped = cap > 0 && d.payout > cap;
+        if (capped) d.payout = cap;
         const after = d.payout > 0 ? this.#store.move(userId, d.payout, "payout", `plinkko:${requestId}`, t) : before - input.amount;
         const bet = this.#store.addBet({
           userId,
@@ -118,14 +287,14 @@ export class Casino {
           amount: input.amount,
           payout: d.payout,
           multiplierBp: d.multiplierBp,
-          detail: { rows: input.rows, risk: input.risk, path: d.path, slot: d.slot },
+          detail: { rows: input.rows, risk: input.risk, path: d.path, slot: d.slot, ...(capped ? { cappedAt: cap } : {}) },
           seedId: seed.id,
           nonce,
           houseEdgeBp: edge,
           balanceAfter: after,
           at: t,
         });
-        return { bet, d, before, seed };
+        return { bet, d, before, seed, capped };
       });
       this.#event("bet.settled", userId, {
         game: "plinkko",
@@ -146,6 +315,7 @@ export class Casino {
         clientSeed: result.seed.clientSeed,
         nonce: result.bet.nonce,
         houseEdgeBp: edge,
+        capped: result.capped,
         ip: context.ip,
       });
       return { ...result.bet, path: result.d.path, slot: result.d.slot };

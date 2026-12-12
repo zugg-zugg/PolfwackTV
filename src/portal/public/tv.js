@@ -150,7 +150,7 @@ export function createTv({ logo, onSignedOut }) {
   }
 
   async function play() {
-    video.volume = Number(volume.value);
+    video.volume = sound.level("tv") * sound.level("master");
     try {
       await video.play();
     } catch {
@@ -169,11 +169,17 @@ export function createTv({ logo, onSignedOut }) {
     video.muted = !video.muted;
     updateMute();
   });
-  volume.addEventListener("input", () => {
-    video.volume = Number(volume.value);
-    video.muted = false;
+  // The taskbar mixer: its TV slider and master volume, and mute.
+  const fromMixer = () => {
+    volume.value = String(sound.level("tv"));
+    video.volume = sound.level("tv") * sound.level("master");
+    if (!sound.soundOn()) video.muted = true;
     updateMute();
-    localStorage.setItem("pwtv.volume", volume.value);
+  };
+  window.addEventListener("pwtv:volume", fromMixer);
+  volume.addEventListener("input", () => {
+    video.muted = false;
+    sound.setLevel("tv", volume.value); // tells the mixer, which calls fromMixer
   });
 
   function fullscreen() {
@@ -368,6 +374,7 @@ export function createTv({ logo, onSignedOut }) {
     el,
     close() {
       closed = true;
+      window.removeEventListener("pwtv:volume", fromMixer);
       window.removeEventListener("pwtv:lobby", onLobby);
       timers.forEach(clearInterval);
       clearTimeout(renewTimer);

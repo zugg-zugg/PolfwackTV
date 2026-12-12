@@ -148,7 +148,7 @@ test("every action is recorded as an ordered event with the full detail", () => 
   c.setHouseEdge(ADMIN, 150);
   const bet = c.playPlinkko("p", { amount: 100, rows: 10, risk: "high" }, { requestId: "req-1", ip: "203.0.113.9" });
   const events = store.events(0, 100);
-  assert.deepEqual(events.map((e) => e.type), ["wallet.grant", "settings.house_edge", "seed.rotate", "bet.settled"]);
+  assert.deepEqual(events.map((e) => e.type), ["wallet.grant", "settings.houseEdgeBp", "seed.rotate", "bet.settled"]);
   const settled = events.find((e) => e.type === "bet.settled")!;
   assert.equal(settled.data.requestId, "req-1");
   assert.equal(settled.data.betId, bet.id);
@@ -163,4 +163,72 @@ test("every action is recorded as an ordered event with the full detail", () => 
   const rest = store.events(firstTwo.at(-1)!.id, 100);
   assert.deepEqual([...firstTwo, ...rest].map((e) => e.id), events.map((e) => e.id));
   assert.throws(() => c.setHouseEdge(ADMIN, 5000), (e: CasinoError) => e.status === 400);
+});
+
+const player = (id: string, extra: Partial<{ booster: boolean; nitro: boolean }> = {}) => ({
+  userId: id, name: `Player ${id}`, avatar: null, nitro: false, booster: false, ...extra,
+});
+
+test("new players start the season with the starting credits, once", () => {
+  const { casino: c, store } = casino();
+  c.setSetting(ADMIN, "startingCredits", 5000);
+  c.enter(player("p"));
+  c.enter(player("p"));
+  assert.equal(c.balance("p"), 5000);
+  c.setSetting(ADMIN, "startingCredits", null);
+  c.enter(player("q"));
+  assert.equal(c.balance("q"), 20_000, "the default is 20,000");
+  assert.deepEqual(store.books().mismatched, []);
+  assert.throws(() => c.setSetting(ADMIN, "startingCredits", -1), (e: CasinoError) => e.status === 400);
+});
+
+test("the daily check-in pays once a day, boosters get the extra bonus and double XP, streaks count", () => {
+  const day = 24 * 3600_000;
+  const { casino: c, now } = casino({ t: Date.UTC(2026, 11, 12, 10) });
+  c.setSetting(ADMIN, "startingCredits", 0);
+  c.enter(player("p"));
+  c.enter(player("b", { booster: true }));
+  assert.deepEqual(c.checkIn("p"), { bonus: 1000, xp: 100, streak: 1, balance: 1000, booster: false });
+  assert.throws(() => c.checkIn("p"), (e: CasinoError) => e.status === 409);
+  assert.equal(c.checkIn("b").bonus, 2000);
+  now.t += day;
+  assert.equal(c.checkIn("p").streak, 2);
+  now.t += 2 * day;
+  assert.equal(c.checkIn("p").streak, 1, "a missed day restarts the streak");
+  const me = c.lobby("b").me!;
+  assert.equal(me.vip.xp, 200);
+  assert.equal(me.vip.level, "Bronze");
+  assert.equal(me.checkedInToday, false, "b last checked in three days ago");
+  assert.equal(c.lobby("p").me!.checkedInToday, true);
+});
+
+test("the max payout caps a drop when set, and is off by default", () => {
+  const { casino: c, store, now } = casino();
+  c.grant(ADMIN, "p", 1_000_000, "test");
+  c.setSetting(ADMIN, "maxPayout", 150);
+  let capped = 0;
+  for (let i = 0; i < 300; i++) {
+    now.t += 200;
+    const bet = c.playPlinkko("p", { amount: 100, rows: 8, risk: "high" });
+    assert.ok(bet.payout <= 150);
+    if ((bet.detail as { cappedAt?: number }).cappedAt) capped++;
+  }
+  assert.ok(capped > 0, "some drops hit the cap");
+  assert.deepEqual(store.books().mismatched, []);
+  assert.equal(c.settings().maxPayout, 150);
+  c.setSetting(ADMIN, "maxPayout", null);
+  assert.equal(c.settings().maxPayout, 0);
+});
+
+test("visits count once per player per half hour, and the lobby lists winners and who's online", () => {
+  const { casino: c, now } = casino();
+  c.enter(player("p"));
+  c.enter(player("p"));
+  c.enter(player("q"));
+  assert.equal(c.lobby("p").visits, 2);
+  now.t += 31 * 60_000;
+  c.enter(player("p"));
+  const l = c.lobby("p");
+  assert.equal(l.visits, 3);
+  assert.equal(l.online.count, 1, "q hasn't been seen for 31 minutes");
 });

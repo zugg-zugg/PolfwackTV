@@ -56,7 +56,39 @@ CREATE TABLE events (
 CREATE INDEX events_type ON events (type, id);
 CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `,
+  // 2: players (their Discord name, picture and perks), daily check-ins, the visit counter
+  `
+CREATE TABLE players (
+  user_id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  avatar TEXT,
+  nitro INTEGER NOT NULL DEFAULT 0,
+  booster INTEGER NOT NULL DEFAULT 0,
+  xp INTEGER NOT NULL DEFAULT 0,
+  streak INTEGER NOT NULL DEFAULT 0,
+  checkin_day TEXT,
+  joined_at INTEGER NOT NULL,
+  seen_at INTEGER NOT NULL
+);
+CREATE INDEX players_seen ON players (seen_at);
+CREATE INDEX bets_at ON bets (at);
+CREATE TABLE counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
+`,
 ];
+
+export interface Player {
+  userId: string;
+  name: string;
+  avatar: string | null;
+  nitro: boolean;
+  booster: boolean;
+  xp: number;
+  streak: number;
+  /** UTC day of the last check-in, as 2026-12-12. */
+  checkinDay: string | null;
+  joinedAt: number;
+  seenAt: number;
+}
 
 export interface Seed {
   id: number;
@@ -214,12 +246,13 @@ export class CasinoStore {
     return { ...b, id };
   }
 
-  bets(userId: string, limit: number): Bet[] {
+  bets(userId: string, limit: number, before = Number.MAX_SAFE_INTEGER): Bet[] {
     return this.#all<Omit<Bet, "detail"> & { detail: string }>(
       `SELECT id, user_id AS userId, game, amount, payout, multiplier_bp AS multiplierBp, detail, seed_id AS seedId, nonce,
               house_edge_bp AS houseEdgeBp, balance_after AS balanceAfter, at
-       FROM bets WHERE user_id = ? ORDER BY id DESC LIMIT ?`,
+       FROM bets WHERE user_id = ? AND id < ? ORDER BY id DESC LIMIT ?`,
       userId,
+      before,
       limit,
     ).map((b) => ({ ...b, detail: JSON.parse(b.detail) }));
   }
@@ -230,6 +263,76 @@ export class CasinoStore {
       "SELECT game, count(*) AS bets, sum(amount) AS wagered, sum(payout) AS paid FROM bets WHERE at >= ? GROUP BY game",
       since,
     );
+  }
+
+  // ---- players ----
+
+  player(userId: string): Player | undefined {
+    return this.#players("WHERE user_id = ?", userId)[0];
+  }
+
+  /** Adds or refreshes a player. Returns true if they are new. */
+  upsertPlayer(p: Pick<Player, "userId" | "name" | "avatar" | "nitro" | "booster">, now: number): boolean {
+    const isNew = this.player(p.userId) === undefined;
+    this.#run(
+      `INSERT INTO players (user_id, name, avatar, nitro, booster, joined_at, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (user_id) DO UPDATE SET name = excluded.name, avatar = excluded.avatar, nitro = excluded.nitro,
+         booster = excluded.booster, seen_at = excluded.seen_at`,
+      p.userId, p.name, p.avatar, p.nitro ? 1 : 0, p.booster ? 1 : 0, now, now,
+    );
+    return isNew;
+  }
+
+  checkIn(userId: string, day: string, streak: number, xp: number): void {
+    this.#run("UPDATE players SET checkin_day = ?, streak = ?, xp = xp + ? WHERE user_id = ?", day, streak, xp, userId);
+  }
+
+  /** Players seen since a time, newest first. */
+  online(since: number): Player[] {
+    return this.#players("WHERE seen_at >= ? ORDER BY seen_at DESC", since);
+  }
+
+  /** Everyone, for the Control Panel. */
+  players(): (Player & { balance: number })[] {
+    return this.#players("ORDER BY name COLLATE NOCASE").map((p) => ({ ...p, balance: this.balance(p.userId) }));
+  }
+
+  #players(rest: string, ...args: unknown[]): Player[] {
+    return this.#all<Omit<Player, "nitro" | "booster"> & { nitro: number; booster: number }>(
+      `SELECT user_id AS userId, name, avatar, nitro, booster, xp, streak, checkin_day AS checkinDay, joined_at AS joinedAt,
+              seen_at AS seenAt FROM players ${rest}`,
+      ...args,
+    ).map((p) => ({ ...p, nitro: p.nitro === 1, booster: p.booster === 1 }));
+  }
+
+  /** The biggest single wins since a time, one row per player, largest first. */
+  topWins(since: number, limit: number): { userId: string; name: string; game: string; payout: number; multiplierBp: number }[] {
+    return this.#all(
+      `SELECT b.user_id AS userId, coalesce(p.name, b.user_id) AS name, b.game, max(b.payout) AS payout,
+              b.multiplier_bp AS multiplierBp
+       FROM bets b LEFT JOIN players p ON p.user_id = b.user_id
+       WHERE b.at >= ? AND b.payout > b.amount GROUP BY b.user_id ORDER BY payout DESC LIMIT ?`,
+      since,
+      limit,
+    );
+  }
+
+  /** Drops and best multiplier since a time, for one player. */
+  dayStats(userId: string, since: number): { drops: number; bestBp: number | null } {
+    return this.#all<{ drops: number; bestBp: number | null }>(
+      "SELECT count(*) AS drops, max(multiplier_bp) AS bestBp FROM bets WHERE user_id = ? AND at >= ?",
+      userId,
+      since,
+    )[0]!;
+  }
+
+  bump(counter: string): number {
+    this.#run("INSERT INTO counters VALUES (?, 1) ON CONFLICT (name) DO UPDATE SET value = value + 1", counter);
+    return this.counter(counter);
+  }
+
+  counter(name: string): number {
+    return this.#all<{ value: number }>("SELECT value FROM counters WHERE name = ?", name)[0]?.value ?? 0;
   }
 
   // ---- the event log, for monitoring ----

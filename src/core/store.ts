@@ -251,6 +251,11 @@ CREATE TABLE admin_log (
 );
 CREATE TABLE live_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `,
+  // 7: Discord perks, for casino badges and bonuses
+  `
+ALTER TABLE portal_sessions ADD COLUMN nitro INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE portal_sessions ADD COLUMN booster INTEGER NOT NULL DEFAULT 0;
+`,
 ];
 
 export interface Vote {
@@ -271,6 +276,9 @@ export interface PortalSession {
   watchingAt: number | null;
   /** Held the admin role at the last check. */
   admin: boolean;
+  /** Had Nitro, and boosted the server, at the last check. */
+  nitro: boolean;
+  booster: boolean;
 }
 
 /** A buddy: someone with a portal session, so someone who has the watcher role. */
@@ -923,10 +931,13 @@ export class Store {
 
   // ---- watch portal sessions, also stored as hashes ----
 
-  createPortalSession(hash: string, s: Omit<PortalSession, "seenAt" | "watchingAt" | "admin"> & { admin?: boolean }): void {
+  createPortalSession(
+    hash: string,
+    s: Omit<PortalSession, "seenAt" | "watchingAt" | "admin" | "nitro" | "booster"> & { admin?: boolean; nitro?: boolean; booster?: boolean },
+  ): void {
     this.#run(
-      `INSERT INTO portal_sessions (id, user_id, name, avatar, refresh_token, created_at, seen_at, checked_at, admin)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO portal_sessions (id, user_id, name, avatar, refresh_token, created_at, seen_at, checked_at, admin, nitro, booster)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       hash,
       s.userId,
       s.name,
@@ -936,6 +947,8 @@ export class Store {
       s.createdAt,
       s.checkedAt,
       s.admin ? 1 : 0,
+      s.nitro ? 1 : 0,
+      s.booster ? 1 : 0,
     );
   }
 
@@ -947,27 +960,29 @@ export class Store {
       now - maxIdleMs,
     );
     if (this.#run("UPDATE portal_sessions SET seen_at = ? WHERE id = ?", now, hash) === 0) return undefined;
-    const s = this.#all<Omit<PortalSession, "admin"> & { admin: number }>(
+    const s = this.#all<Omit<PortalSession, "admin" | "nitro" | "booster"> & { admin: number; nitro: number; booster: number }>(
       `SELECT user_id AS userId, name, avatar, refresh_token AS refreshToken, created_at AS createdAt,
-              seen_at AS seenAt, checked_at AS checkedAt, watching_at AS watchingAt, admin
+              seen_at AS seenAt, checked_at AS checkedAt, watching_at AS watchingAt, admin, nitro, booster
        FROM portal_sessions WHERE id = ?`,
       hash,
     )[0];
-    return s && { ...s, admin: s.admin === 1 };
+    return s && { ...s, admin: s.admin === 1, nitro: s.nitro === 1, booster: s.booster === 1 };
   }
 
   /** After a successful role check: the new refresh token and the viewer's current name. */
   renewPortalSession(
     hash: string,
-    s: Pick<PortalSession, "name" | "avatar" | "refreshToken" | "checkedAt" | "admin">,
+    s: Pick<PortalSession, "name" | "avatar" | "refreshToken" | "checkedAt" | "admin"> & { nitro?: boolean; booster?: boolean },
   ): void {
     this.#run(
-      "UPDATE portal_sessions SET name = ?, avatar = ?, refresh_token = ?, checked_at = ?, admin = ? WHERE id = ?",
+      "UPDATE portal_sessions SET name = ?, avatar = ?, refresh_token = ?, checked_at = ?, admin = ?, nitro = ?, booster = ? WHERE id = ?",
       s.name,
       s.avatar,
       s.refreshToken,
       s.checkedAt,
       s.admin ? 1 : 0,
+      s.nitro ? 1 : 0,
+      s.booster ? 1 : 0,
       hash,
     );
   }

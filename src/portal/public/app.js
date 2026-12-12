@@ -12,6 +12,7 @@ import { createAbout, createHelp } from "./help.js";
 import { api, ApiError, fill, h, isPhone, reducedMotion } from "./lib.js";
 import { startMessenger } from "./messenger.js";
 import { createAdmin } from "./admin.js";
+import { createCasinoLobby, createFairness, createHistory, createPlinkko } from "./casino.js";
 import { Snow } from "./snow.js";
 import * as sound from "./sounds.js";
 import { createTv } from "./tv.js";
@@ -258,6 +259,40 @@ const APPS = {
     pad: false,
     create: () => createWiki(),
   },
+  casino: {
+    title: "Polfwack Casino — Lobby",
+    icon: () => h("img", { src: "/img/casino.svg", alt: "" }),
+    size: [1020, 720],
+    pad: false,
+    create: () => createCasinoLobby({ os, onSignedOut: () => signedOut() }),
+  },
+  plinkko: {
+    title: "Plinkko — Polfwack Casino",
+    icon: () => h("img", { src: "/img/casino.svg", alt: "" }),
+    size: [800, 680],
+    pad: false,
+    create: () => createPlinkko({ os, onSignedOut: () => signedOut() }),
+  },
+  "casino-fair": {
+    title: "Provably Fair — Polfwack Casino",
+    icon: () => h("img", { src: "/img/casino.svg", alt: "" }),
+    size: [520, 560],
+    pad: false,
+    create: () => createFairness({ os, onSignedOut: () => signedOut() }),
+  },
+  "casino-history": {
+    title: "Bet History — Polfwack Casino",
+    icon: () => h("img", { src: "/img/casino.svg", alt: "" }),
+    size: [620, 460],
+    pad: false,
+    create: () => createHistory({ os, onSignedOut: () => signedOut() }),
+  },
+  mixer: {
+    title: "Volume Mixer",
+    icon: () => h("img", { src: "/img/speaker.svg", alt: "" }),
+    size: [360, 260],
+    create: () => createMixer(),
+  },
   admin: {
     title: "Control Panel",
     icon: () => h("img", { src: "/img/control-panel.svg", alt: "" }),
@@ -284,7 +319,7 @@ function showDesktop(user) {
       for (const i of desktop.querySelectorAll(".icon")) i.classList.remove("selected");
     }
   } },
-    h("div", { class: "icons" }, iconTv, iconIm, iconBook, iconHelp,
+    h("div", { class: "icons" }, iconTv, iconIm, desktopIcon("casino", h("img", { src: "/img/casino.svg", alt: "" }), "Polfwack Casino"), iconBook, iconHelp,
       // Only for the admin role. The server refuses everyone else anyway.
       me.admin ? desktopIcon("admin", h("img", { src: "/img/control-panel.svg", alt: "" }), "Control Panel") : null),
     windowsLayer,
@@ -311,10 +346,9 @@ function showDesktop(user) {
       imButton,
       trayButton("/img/tree.svg", `Christmas theme: ${prefs.xmas ? "on" : "off"}`, prefs.xmas, () => { sound.click(); setXmas(!prefs.xmas); }),
       trayButton("/img/snow.svg", reducedMotion() ? "Snow is off because your system asks for less motion" : `Snow: ${prefs.snow ? "on" : "off"}`, prefs.snow, () => { sound.click(); if (!reducedMotion()) setSnow(!prefs.snow); }),
-      trayButton(sound.soundOn() ? "/img/speaker.svg" : "/img/speaker-off.svg", `System sounds: ${sound.soundOn() ? "on" : "off"}`, true, () => {
-        sound.setSound(!sound.soundOn());
-        sound.click();
-        refreshTray();
+      trayButton(sound.soundOn() ? "/img/speaker.svg" : "/img/speaker-off.svg", sound.soundOn() ? "Volume" : "Volume: muted", true, (e) => {
+        e.stopPropagation();
+        toggleVolume();
       }),
       clockEl,
     );
@@ -587,6 +621,7 @@ function toggleStart() {
         item(icon("/img/im.svg"), "Instant Messenger", "Chat with other viewers", () => openApp("im")),
         item(icon("/img/dummies-book.svg"), "Casino for Dummies", "Every casino command", () => openApp("wiki")),
         item(icon("/img/help.svg"), "Help and Commands", "Every bot command", () => openApp("help")),
+        item(icon("/img/casino.svg"), "Polfwack Casino", "Plinkko and more, with play chips", () => openApp("casino")),
         me.admin ? item(icon("/img/control-panel.svg"), "Control Panel", "Admins: playlists, reports, logs", () => openApp("admin")) : null,
       ),
       h("div", { class: "menu-col right" },
@@ -663,3 +698,47 @@ async function boot() {
 }
 
 void boot();
+
+// ---------------------------------------------------------------- volume, like the Windows tray
+
+let volumePop = null;
+
+function closeVolume(e) {
+  if (volumePop && !volumePop.contains(e?.target)) {
+    volumePop.remove();
+    volumePop = null;
+    document.removeEventListener("pointerdown", closeVolume);
+  }
+}
+
+/** The speaker in the tray: one master slider and Mute, and a link to the mixer. */
+function toggleVolume() {
+  if (volumePop) return closeVolume();
+  sound.click();
+  const slider = h("input", { type: "range", min: 0, max: 1, step: 0.05, value: sound.level("master"), "aria-label": "Master volume" });
+  slider.addEventListener("input", () => sound.setLevel("master", slider.value));
+  const muted = h("input", { type: "checkbox", checked: !sound.soundOn() });
+  muted.addEventListener("change", () => {
+    sound.setSound(!muted.checked);
+    refreshTray();
+  });
+  volumePop = h("div", { class: "vol-pop", role: "dialog", "aria-label": "Volume" },
+    h("b", {}, "Volume"), h("div", {}, slider), h("label", {}, muted, " Mute"), h("br"),
+    h("button", { class: "link-btn", type: "button", onclick: () => { closeVolume(); openApp("mixer"); } }, "Mixer…"));
+  document.body.append(volumePop);
+  setTimeout(() => document.addEventListener("pointerdown", closeVolume), 0);
+}
+
+function createMixer() {
+  const names = { master: "Master", system: "System sounds", casino: "Casino", tv: "PolfwackTV" };
+  const el = h("div", { class: "mixer" }, sound.CHANNELS.map((c) => {
+    const slider = h("input", { type: "range", min: 0, max: 1, step: 0.05, value: sound.level(c), "aria-label": `${names[c]} volume` });
+    slider.addEventListener("input", () => {
+      sound.setLevel(c, slider.value);
+      if (c === "casino") sound.peg(4);
+      else if (c !== "tv") sound.click();
+    });
+    return h("div", {}, h("span", {}, names[c]), slider);
+  }));
+  return { el, close() {} };
+}

@@ -1,0 +1,124 @@
+/* Polfwack Casino, from the owner's UI kit: Luna chrome, felt greens, LED reds. Scoped to .pc. */
+.pc { --win:#0054E3; --title-light:#3D95FF; --nav:#1941A5; --beige:#ECE9D8; --divider:#ACA899; --field:#7F9DB9; --pane:#D6DFF7;
+  --link:#215DC6; --felt:#0B6623; --felt-light:#1F9A45; --go:#2F962F; --gold:#FFD700; --red:#CC0000; --led:#FF2A2A; --navy:#1A1A5E; --tip:#FFFFE1;
+  font: 11px Tahoma, Verdana, sans-serif; color: #000; height: 100%; min-height: 0; }
+.pc a, .pc .link { color: var(--link); cursor: pointer; text-decoration: underline; background: none; border: 0; padding: 0; font: inherit; }
+.pc .btn23 { height: 23px; padding: 0 12px; border: 1px solid #003C74; border-radius: 3px; background: linear-gradient(#fff, #ece9d8 85%, #d6d0bc); font: 11px Tahoma; cursor: pointer; }
+.pc .btn23:hover { box-shadow: inset 0 0 0 2px #F8B636; }
+.pc .btn23:disabled { color: #aca899; border-color: #c9c7ba; box-shadow: none; cursor: default; }
+.pc .go { border: 1px solid #1d6612; border-radius: 3px; color: #fff; font: bold 13px Tahoma; text-shadow: 1px 1px #165a10; cursor: pointer;
+  background: linear-gradient(#8fe07a, #4cb83a 45%, #2f962f 55%, #26801f); }
+.pc .go:disabled { filter: grayscale(1); opacity: .55; cursor: default; }
+.pc .go:not(:disabled):active { filter: brightness(.9); }
+.pc .led { background: #000; color: var(--led); font: bold 22px "Courier New", monospace; padding: 2px 8px; border: 2px solid; border-color: #404040 #ccc #ccc #404040;
+  letter-spacing: 2px; text-shadow: 0 0 6px #f00; display: inline-block; }
+.pc .badge { display: inline-block; padding: 1px 6px; font: bold 11px Tahoma; transform: rotate(-6deg); border: 1px solid; }
+.pc .badge.hot { background: var(--gold); color: var(--red); border-color: var(--red); }
+.pc .badge.new { background: #2fc42f; color: #fff; border-color: #0a6a0a; }
+.pc .mini { border: 3px solid var(--win); border-top: 0; border-radius: 6px 6px 0 0; background: var(--beige); box-shadow: 2px 3px 6px #0004; overflow: hidden; }
+.pc .mini > h4 { margin: 0 -3px; padding: 5px 8px; color: #fff; font: bold 13px "Trebuchet MS"; text-shadow: 1px 1px #0b2a8a;
+  background: linear-gradient(#3d95ff, #0058ee 12%, #0054e3 50%, #0a62f0 88%, #003dd7); display: flex; align-items: center; gap: 6px; }
+.pc .mini > h4 > span:first-child { flex: 1; }
+.pc fieldset.kit { border: 1px solid #d0d0bf; border-radius: 4px; padding: 8px 10px; margin: 0; }
+.pc fieldset.kit legend { color: var(--link); padding: 0 4px; font-size: 12px; }
+.pc input[type="text"], .pc input[type="number"], .pc select { height: 23px; border: 1px solid var(--field); font: 12px Tahoma; padding: 0 4px; background: #fff; }
+.pc .vip { display: inline-grid; place-items: center; width: 18px; height: 18px; color: #7a5200; font-size: 15px; line-height: 1;
+  background: radial-gradient(circle at 35% 30%, #fff6b0, var(--gold) 55%, #b8860b); border-radius: 50%; border: 1px solid #8a6a00; vertical-align: middle; }
+.pc .xpbar { height: 14px; border: 1px solid var(--field); background: #fff; padding: 1px; display: flex; gap: 2px; }
+.pc .xpbar i { width: 8px; background: linear-gradient(#8fe07a, #2f962f); }
+.pc .balloon { background: var(--tip); border: 1px solid #000; border-radius: 8px; padding: 8px 10px; font-size: 12px; box-shadow: 2px 2px 4px #0004; }
+
+/* ---- the lobby ---- */
+.pc.lobby { overflow-y: auto; background: linear-gradient(#245edb, #5b8fe8 60%, #a9c8f2); }
+.pc .page { width: 980px; max-width: 100%; margin: 0 auto; padding: 12px; }
+.pc .hdr { display: flex; align-items: center; gap: 18px; padding: 14px 20px; border: 3px solid var(--win); border-bottom-width: 3px;
+  background: linear-gradient(90deg, var(--felt), var(--felt-light) 60%, var(--felt)); border-bottom-color: var(--gold); border-radius: 6px 6px 0 0; }
+.pc .pchip { width: 84px; height: 84px; flex: none; border-radius: 50%; background: var(--red); border: 9px dashed #fff; box-shadow: 0 0 0 4px var(--gold), inset 0 0 0 6px var(--red);
+  display: grid; place-items: center; }
+.pc .pchip b { width: 44px; height: 44px; border-radius: 50%; background: #fff; color: var(--red); display: grid; place-items: center; font: 900 26px "Arial Black"; }
+.pc .logo { font: 900 46px/1 "Arial Black", Arial; color: var(--gold); text-shadow: 2px 2px 0 var(--red), 4px 4px 0 #000; }
+.pc .logo2 { font: italic 900 24px "Arial Black", Arial; color: #fff; letter-spacing: 14px; }
+.pc .tag { color: #e8f5e8; font-size: 12px; margin-top: 4px; }
+.pc .member { margin-left: auto; display: flex; gap: 10px; align-items: center; background: #0006; border: 1px solid #fff4; border-radius: 6px; padding: 8px 12px; color: #fff; }
+.pc .member img { width: 56px; height: 56px; border: 2px solid var(--gold); border-radius: 4px; background: #7289da; }
+.pc .member .name { font: bold 15px "Trebuchet MS"; display: flex; gap: 5px; align-items: center; }
+.pc .member .chips { color: var(--gold); font: bold 13px Tahoma; }
+.pc .nav { display: flex; flex-wrap: wrap; margin-top: 10px; border-radius: 6px; overflow: hidden; background: linear-gradient(#3c81f3, #1941a5); border: 1px solid #0b2a8a; }
+.pc .nav button { padding: 8px 18px; color: #fff; font: bold 13px "Trebuchet MS"; background: none; border: 0; border-right: 1px solid #0b2a8a; cursor: pointer; }
+.pc .nav button.on { color: var(--gold); background: #0f2f86; }
+.pc .ticker { margin-top: 10px; background: #000; color: var(--gold); font: bold 13px "Courier New"; padding: 7px 0; white-space: nowrap; overflow: hidden; border: 2px solid #555; }
+.pc .ticker span { display: inline-block; padding-left: 100%; animation: pc-ticker 24s linear infinite; }
+@keyframes pc-ticker { to { transform: translateX(-100%); } }
+@media (prefers-reduced-motion: reduce) { .pc .ticker span { animation: none; padding-left: 10px; } }
+.pc .cols { display: grid; grid-template-columns: 200px minmax(0, 1fr) 200px; gap: 12px; margin-top: 12px; }
+.pc .tp { background: linear-gradient(#7aa1e6, #6383d9); border-radius: 6px; padding: 10px; align-self: start; }
+.pc .tps { background: var(--pane); border-radius: 4px; margin-bottom: 10px; overflow: hidden; }
+.pc .tps h5 { margin: 0; padding: 6px 10px; color: var(--link); font: bold 13px "Trebuchet MS"; background: linear-gradient(90deg, #fff, #c6d3f7); }
+.pc .tps ul { margin: 0; padding: 6px 10px 8px 22px; list-style: "‣  "; color: var(--link); }
+.pc .tps li { margin: 3px 0; font-size: 12px; }
+.pc .tps .d { padding: 6px 10px; font-size: 12px; line-height: 1.6; }
+.pc .feature { background: linear-gradient(135deg, #2a0f5a, #5a1f86); padding: 14px 18px; color: #fff; display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; align-items: center; }
+.pc .feature .lbl { color: var(--gold); font: bold 13px Verdana; letter-spacing: 3px; grid-column: span 2; }
+.pc .feature .led { font-size: 36px; }
+.pc .roombar, .pc .roomfoot { display: flex; justify-content: space-between; padding: 5px 10px; }
+.pc .roombar { border-bottom: 1px solid var(--divider); } .pc .roomfoot { border-top: 1px solid var(--divider); }
+.pc .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 10px; padding: 10px; }
+.pc .tile { background: #fff; border: 1px solid var(--field); position: relative; display: flex; flex-direction: column; }
+.pc .tile .art { height: 84px; display: grid; place-items: center; position: relative; }
+.pc .tile .badge { position: absolute; top: 6px; right: 6px; }
+.pc .tile h6 { margin: 6px 8px 2px; color: var(--link); font: bold 14px "Trebuchet MS"; }
+.pc .tile p { margin: 0 8px; min-height: 30px; font-size: 11px; color: #333; flex: 1; }
+.pc .tile .go { margin: 6px 8px 8px; height: 24px; }
+.pc .tile.soon .art { filter: grayscale(.7) brightness(.8); }
+.pc table.kit { width: 100%; border-collapse: collapse; font-size: 11px; background: #fff; }
+.pc table.kit td, .pc table.kit th { padding: 4px 6px; border-bottom: 1px solid #e3e3e3; text-align: left; }
+.pc table.kit th { background: var(--beige); }
+.pc table.kit .n { text-align: right; } .pc .won { color: #0a6a0a; font-weight: bold; } .pc .lost { color: var(--red); }
+.pc .counter { background: #000; border: 2px solid #555; padding: 8px; text-align: center; color: #3f3; font: 12px "Courier New"; }
+.pc .counter span { display: inline-block; width: 16px; background: #fff; color: #000; font: bold 14px "Courier New"; margin: 4px 1px; border: 1px solid #888; }
+.pc .counter span:last-child { background: var(--red); color: #fff; }
+.pc .b88 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 10px; }
+.pc .b88 div { height: 31px; display: grid; place-items: center; text-align: center; font: bold 9px Verdana; border: 2px solid; }
+.pc .uc { margin-top: 12px; padding: 8px; text-align: center; font: bold 14px Tahoma; background: repeating-linear-gradient(45deg, #000 0 12px, var(--gold) 12px 24px); }
+.pc .uc span { background: var(--gold); padding: 2px 10px; }
+.pc .foot { text-align: center; color: #fff; margin: 12px 0 4px; font-size: 12px; text-shadow: 1px 1px #000; }
+.pc .help { padding: 12px 16px; font-size: 12px; line-height: 1.5; }
+.pc .help h3 { color: var(--link); font: bold 15px "Trebuchet MS"; margin: 10px 0 4px; }
+
+/* ---- Plinkko ---- */
+.pc.plinkko { display: flex; flex-direction: column; background: var(--beige); }
+.pc .menubar { display: flex; gap: 4px; padding: 2px 6px; border-bottom: 1px solid var(--divider); }
+.pc .menubar button { background: none; border: 0; padding: 3px 8px; font: 12px Tahoma; cursor: pointer; }
+.pc .menubar button:hover { background: #316ac5; color: #fff; }
+.pc .board { flex: 1; min-height: 220px; margin: 8px; border: 2px solid; border-color: #808080 #fff #fff #808080; position: relative;
+  background: radial-gradient(ellipse at 50% 35%, #2d2d8a, var(--navy) 70%); }
+.pc .board svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.pc .board .led { position: absolute; left: 10px; top: 8px; font-size: 14px; color: #3f3; text-shadow: 0 0 5px #0f0; letter-spacing: 1px; z-index: 1; }
+.pc .below { display: grid; grid-template-columns: minmax(0, 1fr) 230px; gap: 12px; padding: 0 8px 8px; }
+.pc .row { display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: center; gap: 6px; margin: 5px 0; font-size: 12px; }
+.pc .row input, .pc .row select { width: 100%; }
+.pc .recent span { display: inline-block; padding: 1px 5px; margin: 2px 2px 0 0; font: bold 11px Tahoma; border-radius: 2px; color: #000; }
+.pc .status { display: flex; border-top: 1px solid var(--divider); flex-wrap: wrap; }
+.pc .status div { padding: 4px 8px; border-right: 1px solid var(--divider); }
+.pc .status div:first-child { flex: 1; }
+.pc .auto input[type="number"] { width: 70px; }
+.pc .auto label { display: block; margin: 3px 0; }
+@media (max-width: 760px) {
+  .pc .cols { grid-template-columns: 1fr; } .pc .hdr { flex-wrap: wrap; } .pc .logo { font-size: 34px; } .pc .logo2 { letter-spacing: 8px; font-size: 18px; }
+  .pc .below { grid-template-columns: 1fr; } .pc .board { min-height: 300px; }
+}
+
+/* ---- fairness, history ---- */
+.pc.dialog { padding: 10px 12px; overflow-y: auto; font-size: 12px; background: var(--beige); }
+.pc .mono { font: 11px "Courier New"; background: #fff; border: 1px solid var(--field); padding: 3px 5px; word-break: break-all; user-select: text; }
+.pc .out { margin-top: 8px; padding: 6px; background: #fff; border: 1px solid var(--field); min-height: 24px; user-select: text; }
+.pc.dialog fieldset.kit { margin-top: 10px; }
+
+/* ---- taskbar volume ---- */
+.vol-pop { position: fixed; right: 8px; bottom: 40px; width: 120px; padding: 10px; text-align: center; background: #ECE9D8; border: 1px solid #808080;
+  box-shadow: 2px 2px 6px #0006; z-index: 9000; font: 11px Tahoma; }
+.vol-pop input[type="range"], .mixer input[type="range"] { writing-mode: vertical-lr; direction: rtl; height: 100px; width: 24px; }
+.mixer { display: flex; gap: 18px; justify-content: center; padding: 12px; font: 11px Tahoma; }
+.mixer > div { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.pc .wheel-art { width: 60px; height: 60px; border-radius: 50%; display: grid; place-items: center;
+  background: radial-gradient(#b8860b 0 26%, transparent 27%), repeating-conic-gradient(#c00 0 10deg, #111 10deg 20deg); }

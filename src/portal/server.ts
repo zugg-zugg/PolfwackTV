@@ -14,7 +14,9 @@ import { type Store, WATCH_GAP_MS } from "../core/store.ts";
 import { audience, tally } from "../core/votes.ts";
 import { type Client, clientOf, hostAllowed, NO_SECURITY, type Security } from "../web/security.ts";
 import type { Discord } from "./discord.ts";
+import type { Casino } from "../casino/casino.ts";
 import { adminRoutes } from "./admin.ts";
+import { casinoRoutes } from "./casino-routes.ts";
 import { AWAY_MAX, MESSAGE_MAX, Messenger, MessengerError } from "./messenger.ts";
 import { LoginRefused, readCookie, SESSION_MAX_AGE_S, sessionCookie, type Viewer, type Viewers } from "./viewers.ts";
 
@@ -36,6 +38,8 @@ export interface PortalDeps {
   hlsJsFile?: string;
   /** Where the services write their log files, for the Control Panel. */
   logDir?: string;
+  /** Polfwack Casino. Absent: the casino routes don't exist. */
+  casino?: Casino;
   /** The media library, so admins can find videos to add. */
   library?: Library;
   now?: () => number;
@@ -278,6 +282,7 @@ export function createPortalServer(deps: PortalDeps): Server {
     }),
 
     // ---- Control Panel: admins only, checked in handle() ----
+    ...(deps.casino ? casinoRoutes({ casino: deps.casino, store, now }) : {}),
     ...adminRoutes({ store, settings: deps.settings, log, now, logDir: deps.logDir, messenger, library: deps.library }),
 
     "POST /api/logout": async ({ req, res, viewer }) => {
