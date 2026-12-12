@@ -12,6 +12,7 @@ import type { Settings } from "../core/config.ts";
 import { fileId, type Library, title } from "../core/library.ts";
 import type { Log } from "../core/log.ts";
 import { type EndReason, type PlayerState, type Store, WEB_USER } from "../core/store.ts";
+import { voteRatio } from "../core/live-settings.ts";
 import { audience, tally } from "../core/votes.ts";
 
 export interface BotDeps {
@@ -162,7 +163,7 @@ function run(i: Command, deps: BotDeps): string {
       const voters = store.vote(now.playId, user, fromControlChannel(i, deps));
       if (!voters) throw new UserError("That video just ended.");
       const watchers = audience(store, Date.now(), listenerIds(i.guild, deps));
-      const { votes, needed, passed } = tally(voters, watchers, deps.settings.voteSkipRatio);
+      const { votes, needed, passed } = tally(voters, watchers, voteRatio(store, deps.settings));
       return passed
         ? `Vote passed. ${skip(store, now, "vote")}`
         : `${votes} of ${needed} votes to skip.`;

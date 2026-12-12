@@ -94,7 +94,7 @@ async function fakeDiscord(t: TestContext) {
   };
 }
 
-async function start(t: TestContext) {
+async function start(t: TestContext, adminRoleId?: string) {
   const discordFake = await fakeDiscord(t);
   // Not tempDir(): on Windows the database must be closed before its folder can go.
   const dir = mkdtempSync(join(tmpdir(), "portal-test-"));
@@ -118,7 +118,7 @@ async function start(t: TestContext) {
   const server = createPortalServer({
     store,
     discord,
-    viewers: new Viewers({ store, discord, roleId: ROLE, secret: "client-secret", log, now: () => clock.now }),
+    viewers: new Viewers({ store, discord, roleId: ROLE, adminRoleId, secret: "client-secret", log, now: () => clock.now }),
     key,
     settings: parseSettings("{}"),
     log,
@@ -473,4 +473,81 @@ test("messages are checked: length, recipient, rate and the session", async (t) 
   let last = 200;
   for (let i = 0; i < 21; i++) last = (await send({ to: "500000000000000005", body: `m${i}` })).status;
   assert.equal(last, 429);
+});
+
+test("invisible people look offline to others, but not to themselves", async (t) => {
+  const { call, login, base } = await start(t);
+  const a = await login(user("400000000000000004"));
+  const b = await login(user("500000000000000005"));
+  const streamB = await events(t, base, b);
+  await streamB.waitFor("buddies");
+  assert.deepEqual((await call("/api/im/invisible", { cookie: b, method: "POST", body: { invisible: true } })).json, { invisible: true });
+  const seenByA = (await call("/api/im/buddies", { cookie: a })).json.buddies.find((x: any) => x.id === "500000000000000005");
+  assert.equal(seenByA.online, false);
+  assert.equal(seenByA.invisible, false, "others aren't told");
+  const self = (await call("/api/im/buddies", { cookie: b })).json.buddies.find((x: any) => x.id === "500000000000000005");
+  assert.equal(self.invisible, true);
+  assert.equal((await call("/api/me", { cookie: b })).json.invisible, true);
+});
+
+test("the lobby keeps history and reaches everyone live", async (t) => {
+  const { call, login, base } = await start(t);
+  const a = await login(user("400000000000000004"));
+  const b = await login(user("500000000000000005"));
+  const streamB = await events(t, base, b);
+  const sent = await call("/api/lobby/say", { cookie: a, method: "POST", body: { body: "  hello room  " } });
+  assert.equal(sent.json.body, "hello room");
+  assert.equal(sent.json.name, "User 400000000000000004");
+  const [got] = await streamB.waitFor("lobby");
+  assert.equal(got!.data.body, "hello room");
+  assert.deepEqual((await call("/api/lobby", { cookie: b })).json.map((m: any) => m.body), ["hello room"]);
+  assert.equal((await call("/api/lobby/say", { cookie: a, method: "POST", body: { body: "  " } })).status, 400);
+});
+
+test("reports skip and flag the video, up to the hourly limit, and wait for the bot", async (t) => {
+  const { call, login, store, clock } = await start(t);
+  for (const f of ["A", "B", "C", "D", "E"]) store.enqueue(`Movies/${f}.mkv`, "u");
+  store.advance(store.player().playId);
+  const a = await login(user("400000000000000004"));
+  assert.equal((await call("/api/report", { cookie: a, method: "POST", body: { reason: "Other" } })).status, 400, "Other needs words");
+  assert.equal((await call("/api/report", { cookie: a, method: "POST", body: { reason: "Bogus" } })).status, 400);
+  for (let i = 0; i < 3; i++) {
+    const r = await call("/api/report", { cookie: a, method: "POST", body: { reason: "Won't play" } });
+    assert.deepEqual(r.json, { skipped: true, limit: 3 });
+  }
+  const playing = store.player().path;
+  const over = await call("/api/report", { cookie: a, method: "POST", body: { reason: "Other", detail: "green faces" } });
+  assert.deepEqual(over.json, { skipped: false, limit: 3 });
+  assert.equal(store.player().path, playing, "kept playing");
+  assert.equal(store.flags().length, 3);
+  const reports = store.unpostedReports(10);
+  assert.equal(reports.length, 4);
+  assert.equal(reports[3]!.reason, "Other: green faces");
+  clock.now += 3600_001;
+  assert.equal((await call("/api/report", { cookie: a, method: "POST", body: { reason: "Wrong video" } })).json.skipped, true);
+});
+
+test("the Control Panel is for the admin role only, and records who did what", async (t) => {
+  const ADMIN = "900000000000000009";
+  const { call, login, store } = await start(t, ADMIN);
+  store.enqueue("Movies/A.mkv", "u");
+  store.enqueue("Movies/B.mkv", "u");
+  store.advance(store.player().playId);
+  const viewer = await login(user("400000000000000004"));
+  const admin = await login(user("500000000000000005", [ROLE, ADMIN]));
+  assert.equal((await call("/api/me", { cookie: viewer })).json.admin, false);
+  assert.equal((await call("/api/me", { cookie: admin })).json.admin, true);
+  assert.equal((await call("/api/admin/overview", { cookie: viewer })).status, 403);
+  assert.equal((await call("/api/admin/player", { cookie: viewer, method: "POST", body: { action: "skip" } })).status, 403);
+  assert.equal(store.player().path, "Movies/A.mkv");
+
+  assert.equal((await call("/api/admin/overview", { cookie: admin })).json.player.title, "A");
+  assert.equal((await call("/api/admin/player", { cookie: admin, method: "POST", body: { action: "skip" } })).status, 200);
+  assert.equal(store.player().path, "Movies/B.mkv");
+  const set = await call("/api/admin/settings", { cookie: admin, method: "POST", body: { voteSkipRatio: 0.25, reportSkipsPerHour: 1 } });
+  assert.deepEqual(set.json, { voteSkipRatio: 0.25, reportSkipsPerHour: 1 });
+  const audit = (await call("/api/admin/audit", { cookie: admin })).json;
+  assert.deepEqual(audit.map((r: any) => r.action), ["setting", "setting", "skip"]);
+  assert.equal(audit[2].name, "User 500000000000000005");
+  assert.equal((await call("/api/admin/settings", { cookie: admin, method: "POST", body: { voteSkipRatio: null } })).json.voteSkipRatio, 0.5);
 });

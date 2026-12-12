@@ -14,6 +14,9 @@ services:
       MTX_SRTADDRESS: "${TAILSCALE_IP:?set TAILSCALE_IP in .env}:8890"
     volumes:
       - ./${RELAY_CONFIG:-mediamtx.yml}:/config/mediamtx.yml:ro
+      # The image has no CA certificates, so borrow the VPS's: MediaMTX needs them
+      # to fetch the portal's public key over HTTPS.
+      - /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro
     user: "65534:65534"
     read_only: true
     cap_drop: [ALL]

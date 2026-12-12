@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { LOG_FILES_KEPT, logFile } from "../core/log.ts";
 
-export const SERVICES = ["bot", "streamer", "web"] as const;
+export const SERVICES = ["bot", "streamer", "web", "portal"] as const;
 
 export interface LogEntry {
   time: number;

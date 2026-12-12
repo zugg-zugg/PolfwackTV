@@ -83,20 +83,24 @@ export function encoderArgs(source: Source, { video, audioBitrateKbps }: Setting
     // Padding the sound and stopping at the end of the picture keeps both the same length.
     ["-af", "aresample=48000,apad", "-shortest"],
     ["-c:a", "aac", "-b:a", `${audioBitrateKbps}k`, "-ar", "48000", "-ac", "2"],
-    ["-f", "mpegts", "pipe:1"],
+    // One sound frame per PES, so each frame's time is visible to ts-clock.ts.
+    // By default several share one PES and only the first one's time is written.
+    ["-f", "mpegts", "-pes_payload_size", "0", "pipe:1"],
   ].flat();
 }
 
 /**
  * Reads the joined MPEG-TS from stdin and sends it to `destination` without
  * re-encoding. One of these runs for the whole session, so the relay sees one
- * unbroken stream. MPEG-TS input lets FFmpeg join the sources: when a new one
- * starts again from zero, it shifts its timestamps to carry on from the last.
+ * unbroken stream. The sources' timestamps are already joined into one clock
+ * on the way in (ts-clock.ts).
  */
 export function senderArgs(destination: string, format = "mpegts"): string[] {
   return [
     ["-hide_banner", "-nostdin", "-loglevel", "error"],
-    ["-f", "mpegts", "-i", "pipe:0"],
+    // Keep the timestamps exactly as given: FFmpeg's own "corrections" for
+    // joined MPEG-TS would undo ts-clock.ts. Wrapping is still handled.
+    ["-copyts", "-f", "mpegts", "-i", "pipe:0"],
     ["-map", "0", "-c", "copy", "-f", format, destination],
   ].flat();
 }

@@ -6,9 +6,7 @@ import type { Log } from "../core/log.ts";
 import { ConnectionLost, MediaError } from "./failures.ts";
 import { encoderArgs, lastLine, senderArgs } from "./ffmpeg.ts";
 import type { Output, Source } from "./output.ts";
-
-/** MPEG-TS is made of packets this size. Only whole ones are passed on. */
-const TS_PACKET = 188;
+import { TS_PACKET, TsClock } from "./ts-clock.ts";
 
 export interface RelayOptions {
   /** Where the sender sends the stream, e.g. an srt:// URL with the publish token. */
@@ -22,6 +20,10 @@ export interface RelayOptions {
   prefix?: string[];
   /** An encoder sending nothing for this long is stuck. */
   stallMs?: number;
+  /** Receives each line the sender prints (errors only). Logged as warnings by default. */
+  onSenderLine?: (line: string) => void;
+  /** Receives a copy of everything sent. Tests use it to check the stream before the sender. */
+  onSend?: (data: Buffer) => void;
 }
 
 /**
@@ -40,6 +42,8 @@ export class RelayOutput implements Output {
   readonly #log: Log;
   readonly #o: Required<RelayOptions>;
   readonly #lost = new AbortController();
+  /** One clock for the whole stream, so every source carries on from the last. */
+  readonly #clock = new TsClock();
   #sender: ChildProcess | undefined;
   #senderIn: Writable | undefined;
   #senderClosed: Promise<unknown> = Promise.resolve();
@@ -48,7 +52,7 @@ export class RelayOutput implements Output {
   constructor(settings: Settings, log: Log, options: RelayOptions) {
     this.#settings = settings;
     this.#log = log;
-    this.#o = { format: "mpegts", secret: "", command: "ffmpeg", prefix: [], stallMs: 30_000, ...options };
+    this.#o = { format: "mpegts", secret: "", command: "ffmpeg", prefix: [], stallMs: 30_000, onSend: () => {}, onSenderLine: (line) => log.warn({ line }, "relay sender"), ...options };
   }
 
   /** Starts the sender. It connects once the first source starts. */
@@ -61,8 +65,12 @@ export class RelayOutput implements Output {
     this.#senderIn = sender.stdin!;
     // Writing after the sender has gone fails; the exit below reports why.
     sender.stdin!.on("error", () => {});
+    let partial = "";
     sender.stderr!.setEncoding("utf8").on("data", (text: string) => {
       stderr = (stderr + text).slice(-2_000);
+      const lines = (partial + text).split("\n");
+      partial = lines.pop()!;
+      for (const line of lines) if (line.trim()) this.#o.onSenderLine(this.#hide(line.trim()));
     });
     this.#senderClosed = once(sender, "close").then(
       ([code]) => {
@@ -105,8 +113,10 @@ export class RelayOutput implements Output {
       onPosition?.(position);
     });
 
-    // Pass on whole packets only, pausing the encoder while the sender catches up.
+    // Pass on whole packets only, on the stream's clock, pausing the encoder
+    // while the sender catches up.
     const out = encoder.stdout!;
+    this.#clock.begin();
     let rest: Buffer = Buffer.alloc(0);
     out.on("data", (chunk: Buffer) => {
       lastOutput = Date.now();
@@ -115,7 +125,15 @@ export class RelayOutput implements Output {
       rest = data.subarray(whole);
       if (whole === 0 || stopNow.aborted) return;
       sentAny = true;
-      if (!into.write(data.subarray(0, whole))) {
+      const kept: Buffer[] = [];
+      for (let at = 0; at < whole; at += TS_PACKET) {
+        const packet = data.subarray(at, at + TS_PACKET);
+        if (this.#clock.rewrite(packet)) kept.push(packet);
+      }
+      const send = kept.length * TS_PACKET === whole ? data.subarray(0, whole) : Buffer.concat(kept);
+      if (send.length === 0) return;
+      this.#o.onSend(send);
+      if (!into.write(send)) {
         out.pause();
         blockedSince ??= Date.now();
         into.once("drain", () => {

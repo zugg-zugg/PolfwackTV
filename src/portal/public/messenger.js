@@ -56,6 +56,8 @@ export function startMessenger(os, me) {
 
   const events = new EventSource("/api/im/events");
   events.addEventListener("buddies", () => void refresh());
+  // The lobby chat room shares this stream; the TV window listens for it.
+  events.addEventListener("lobby", (e) => window.dispatchEvent(new CustomEvent("pwtv:lobby", { detail: JSON.parse(e.data) })));
   events.addEventListener("read", (e) => {
     unread.delete(JSON.parse(e.data).from);
     changed();
@@ -137,14 +139,33 @@ export function startMessenger(os, me) {
   function buddyList() {
     const collapsed = new Set(JSON.parse(localStorage.getItem("pwtv.im.collapsed") ?? "[]"));
     const tree = h("div", { class: "im-tree", role: "tree", "aria-label": "Buddies" });
-    const statusButton = h("button", { class: "im-status", type: "button", onclick: toggleAway });
+    const statusSelect = h("select", { class: "im-status-select", "aria-label": "My status", onchange: () => void choose(statusSelect.value) },
+      h("option", { value: "available" }, "Available"),
+      h("option", { value: "away" }, "Away…"),
+      h("option", { value: "invisible" }, "Invisible"));
+    const statusDot = h("span", { class: "im-dot", "aria-hidden": "true" });
+    const statusButton = h("div", { class: "im-status" }, statusDot, statusSelect);
     const awayBox = h("div", { class: "im-away-form", hidden: true });
     let selected = null;
     // My own away message. I'm not in `buddies`, so it's kept here.
     let mine = null;
+    // Invisible: I look offline to everyone, and I'm left out of the audience names.
+    let invisible = false;
 
-    function toggleAway() {
+    async function choose(value) {
       sound.click();
+      if (value === "away") return void toggleAway(true);
+      try {
+        if (mine) await setAway(null);
+        invisible = (await api("/api/im/invisible", { invisible: value === "invisible" })).invisible;
+      } catch (error) {
+        os.balloon("PolfIM", error.message);
+      }
+      render();
+    }
+
+    function toggleAway(fromMenu) {
+      if (fromMenu !== true) sound.click();
       if (mine) return void setAway(null);
       const text = h("textarea", { rows: 3, maxlength: AWAY_MAX, "aria-label": "Away message" });
       text.value = localStorage.getItem("pwtv.im.away") ?? "I'm away from my computer right now.";
@@ -152,7 +173,7 @@ export function startMessenger(os, me) {
         h("label", {}, "Away message, sent to people who message you:"),
         text,
         h("div", { class: "im-row" },
-          h("button", { class: "btn", type: "button", onclick: () => { awayBox.hidden = true; } }, "Cancel"),
+          h("button", { class: "btn", type: "button", onclick: () => { awayBox.hidden = true; render(); } }, "Cancel"),
           h("button", { class: "btn primary", type: "button", onclick: () => {
             localStorage.setItem("pwtv.im.away", text.value);
             void setAway(text.value);
@@ -168,6 +189,7 @@ export function startMessenger(os, me) {
       try {
         const r = await api("/api/im/away", { message });
         mine = r.away;
+        if (mine && invisible) invisible = (await api("/api/im/invisible", { invisible: false })).invisible;
         awayBox.hidden = true;
         render();
       } catch (error) {
@@ -223,16 +245,17 @@ export function startMessenger(os, me) {
         group("offline", "Offline", offline, `${offline.length}`),
         all.length === 0 ? h("p", { class: "im-empty" }, "No one else has logged on to PolfwackTV yet.") : null,
       );
-      fill(statusButton,
-        h("span", { class: `im-dot${mine ? " away" : ""}`, "aria-hidden": "true" }),
-        mine ? "Away" : "Available",
-        h("small", {}, mine ? " (click to come back)" : " (click to set away)"));
+      statusSelect.value = mine ? "away" : invisible ? "invisible" : "available";
+      statusDot.className = `im-dot${mine ? " away" : invisible ? " invisible" : ""}`;
+      statusButton.title = mine ? `Away: ${mine}` : invisible ? "Invisible: you look offline, and aren't listed in the audience" : "Available";
     }
 
     // Find out whether I'm already away, from another tab or an earlier visit.
     api("/api/im/buddies")
       .then((d) => {
-        mine = d.buddies.find((b) => b.id === me.id)?.away ?? null;
+        const self = d.buddies.find((b) => b.id === me.id);
+        mine = self?.away ?? null;
+        invisible = self?.invisible ?? false;
         render();
       })
       .catch(() => {});

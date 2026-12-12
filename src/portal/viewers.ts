@@ -18,6 +18,8 @@ export interface Viewer {
   name: string;
   avatar: string | null;
   watchingAt: number | null;
+  /** Holds the admin role (ADMIN_DISCORD_ROLE), as of the last check. */
+  admin: boolean;
 }
 
 /** Login failed for a reason the viewer should see. */
@@ -40,16 +42,27 @@ export class Viewers {
   readonly #store: Store;
   readonly #discord: Discord;
   readonly #roleId: string;
+  readonly #adminRoleId: string | null;
   readonly #log: Log;
   readonly #now: () => number;
   readonly #key: Buffer;
   /** Role checks in progress. Discord's refresh tokens work once, so never run two for a session. */
   readonly #checking = new Map<string, Promise<Viewer | undefined>>();
 
-  constructor(opts: { store: Store; discord: Discord; roleId: string; secret: string; log: Log; now?: () => number }) {
+  constructor(opts: {
+    store: Store;
+    discord: Discord;
+    roleId: string;
+    /** People with this role also get the Control Panel. None if empty. */
+    adminRoleId?: string | null;
+    secret: string;
+    log: Log;
+    now?: () => number;
+  }) {
     this.#store = opts.store;
     this.#discord = opts.discord;
     this.#roleId = opts.roleId;
+    this.#adminRoleId = opts.adminRoleId || null;
     this.#log = opts.log;
     this.#now = opts.now ?? Date.now;
     this.#key = Buffer.from(hkdfSync("sha256", opts.secret, "polfwacktv", "portal refresh tokens", 32));
@@ -83,6 +96,7 @@ export class Viewers {
       refreshToken: this.#seal(tokens.refreshToken),
       createdAt: now,
       checkedAt: now,
+      admin: this.#isAdmin(member),
     });
     return { id, member };
   }
@@ -95,7 +109,14 @@ export class Viewers {
     const now = this.#now();
     const s = this.#store.usePortalSession(hash, now, SESSION_MAX_AGE_MS, SESSION_MAX_IDLE_MS);
     if (!s) return undefined;
-    const viewer: Viewer = { session: hash, userId: s.userId, name: s.name, avatar: s.avatar, watchingAt: s.watchingAt };
+    const viewer: Viewer = {
+      session: hash,
+      userId: s.userId,
+      name: s.name,
+      avatar: s.avatar,
+      watchingAt: s.watchingAt,
+      admin: s.admin,
+    };
     if (now - s.checkedAt < RECHECK_MS) return viewer;
     let running = this.#checking.get(hash);
     if (!running) {
@@ -121,8 +142,9 @@ export class Viewers {
         avatar: member.avatar,
         refreshToken: this.#seal(tokens.refreshToken),
         checkedAt: this.#now(),
+        admin: this.#isAdmin(member),
       });
-      return { ...viewer, name: member.name, avatar: member.avatar };
+      return { ...viewer, name: member.name, avatar: member.avatar, admin: this.#isAdmin(member) };
     } catch (error) {
       if (error instanceof DiscordError && error.kind === "denied") return end("Discord ended the login");
       if (this.#now() - checkedAt < GRACE_MS) {
@@ -147,6 +169,10 @@ export class Viewers {
         // already unusable
       }
     }
+  }
+
+  #isAdmin(member: Member): boolean {
+    return this.#adminRoleId !== null && member.roles.includes(this.#adminRoleId);
   }
 
   #seal(text: string): string {
