@@ -11,6 +11,7 @@
 import { createAbout, createHelp } from "./help.js";
 import { api, ApiError, fill, h, isPhone, reducedMotion } from "./lib.js";
 import { startMessenger } from "./messenger.js";
+import { createAdmin } from "./admin.js";
 import { Snow } from "./snow.js";
 import * as sound from "./sounds.js";
 import { createTv } from "./tv.js";
@@ -257,6 +258,12 @@ const APPS = {
     pad: false,
     create: () => createWiki(),
   },
+  admin: {
+    title: "Control Panel",
+    icon: () => h("img", { src: "/img/control-panel.svg", alt: "" }),
+    size: [860, 600],
+    create: () => createAdmin({ onSignedOut: () => signedOut() }),
+  },
   about: {
     title: "About PolfOS 2000",
     icon: () => h("img", { src: "/img/info.svg", alt: "" }),
@@ -277,7 +284,9 @@ function showDesktop(user) {
       for (const i of desktop.querySelectorAll(".icon")) i.classList.remove("selected");
     }
   } },
-    h("div", { class: "icons" }, iconTv, iconIm, iconBook, iconHelp),
+    h("div", { class: "icons" }, iconTv, iconIm, iconBook, iconHelp,
+      // Only for the admin role. The server refuses everyone else anyway.
+      me.admin ? desktopIcon("admin", h("img", { src: "/img/control-panel.svg", alt: "" }), "Control Panel") : null),
     windowsLayer,
   );
   tasks = h("div", { class: "tasks" });
@@ -531,6 +540,7 @@ function toggleStart() {
         item(icon("/img/im.svg"), "Instant Messenger", "Chat with other viewers", () => openApp("im")),
         item(icon("/img/dummies-book.svg"), "Casino for Dummies", "Every casino command", () => openApp("wiki")),
         item(icon("/img/help.svg"), "Help and Commands", "Every bot command", () => openApp("help")),
+        me.admin ? item(icon("/img/control-panel.svg"), "Control Panel", "Admins: playlists, reports, logs", () => openApp("admin")) : null,
       ),
       h("div", { class: "menu-col right" },
         item(icon("/img/tree.svg"), "Christmas theme", null, () => setXmas(!prefs.xmas), prefs.xmas),

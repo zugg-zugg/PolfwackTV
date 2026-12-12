@@ -217,6 +217,40 @@ CREATE INDEX im_messages_pair ON im_messages (from_id, to_id, id);
 CREATE INDEX im_messages_sent ON im_messages (sent_at);
 CREATE TABLE im_away (user_id TEXT PRIMARY KEY, message TEXT NOT NULL);
 `,
+  // 6: invisible mode, the lobby chat room, reports, admins and their actions, live settings
+  `
+ALTER TABLE portal_sessions ADD COLUMN admin INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE im_invisible (user_id TEXT PRIMARY KEY);
+CREATE TABLE lobby_messages (
+  id INTEGER PRIMARY KEY,
+  user_id TEXT,
+  name TEXT NOT NULL,
+  body TEXT NOT NULL,
+  sent_at INTEGER NOT NULL
+);
+CREATE INDEX lobby_messages_sent ON lobby_messages (sent_at);
+CREATE TABLE reports (
+  id INTEGER PRIMARY KEY,
+  path TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  skipped INTEGER NOT NULL,
+  posted_at INTEGER
+);
+CREATE INDEX reports_user ON reports (user_id, at);
+CREATE INDEX reports_unposted ON reports (posted_at);
+CREATE TABLE admin_log (
+  id INTEGER PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  action TEXT NOT NULL,
+  detail TEXT NOT NULL,
+  at INTEGER NOT NULL
+);
+CREATE TABLE live_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+`,
 ];
 
 export interface Vote {
@@ -235,6 +269,8 @@ export interface PortalSession {
   seenAt: number;
   checkedAt: number;
   watchingAt: number | null;
+  /** Held the admin role at the last check. */
+  admin: boolean;
 }
 
 /** A buddy: someone with a portal session, so someone who has the watcher role. */
@@ -245,6 +281,36 @@ export interface Buddy {
   seenAt: number;
   watchingAt: number | null;
   away: string | null;
+  invisible: boolean;
+}
+
+export interface LobbyMessage {
+  id: number;
+  /** Null for the room's own notices, such as what's playing. */
+  userId: string | null;
+  name: string;
+  body: string;
+  sentAt: number;
+}
+
+export interface Report {
+  id: number;
+  path: string;
+  reason: string;
+  userId: string;
+  name: string;
+  at: number;
+  skipped: boolean;
+  postedAt: number | null;
+}
+
+export interface AdminAction {
+  id: number;
+  userId: string;
+  name: string;
+  action: string;
+  detail: string;
+  at: number;
 }
 
 export interface InstantMessage {
@@ -857,9 +923,10 @@ export class Store {
 
   // ---- watch portal sessions, also stored as hashes ----
 
-  createPortalSession(hash: string, s: Omit<PortalSession, "seenAt" | "watchingAt">): void {
+  createPortalSession(hash: string, s: Omit<PortalSession, "seenAt" | "watchingAt" | "admin"> & { admin?: boolean }): void {
     this.#run(
-      "INSERT INTO portal_sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+      `INSERT INTO portal_sessions (id, user_id, name, avatar, refresh_token, created_at, seen_at, checked_at, admin)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       hash,
       s.userId,
       s.name,
@@ -868,6 +935,7 @@ export class Store {
       s.createdAt,
       s.createdAt,
       s.checkedAt,
+      s.admin ? 1 : 0,
     );
   }
 
@@ -879,25 +947,27 @@ export class Store {
       now - maxIdleMs,
     );
     if (this.#run("UPDATE portal_sessions SET seen_at = ? WHERE id = ?", now, hash) === 0) return undefined;
-    return this.#all<PortalSession>(
+    const s = this.#all<Omit<PortalSession, "admin"> & { admin: number }>(
       `SELECT user_id AS userId, name, avatar, refresh_token AS refreshToken, created_at AS createdAt,
-              seen_at AS seenAt, checked_at AS checkedAt, watching_at AS watchingAt
+              seen_at AS seenAt, checked_at AS checkedAt, watching_at AS watchingAt, admin
        FROM portal_sessions WHERE id = ?`,
       hash,
     )[0];
+    return s && { ...s, admin: s.admin === 1 };
   }
 
   /** After a successful role check: the new refresh token and the viewer's current name. */
   renewPortalSession(
     hash: string,
-    s: Pick<PortalSession, "name" | "avatar" | "refreshToken" | "checkedAt">,
+    s: Pick<PortalSession, "name" | "avatar" | "refreshToken" | "checkedAt" | "admin">,
   ): void {
     this.#run(
-      "UPDATE portal_sessions SET name = ?, avatar = ?, refresh_token = ?, checked_at = ? WHERE id = ?",
+      "UPDATE portal_sessions SET name = ?, avatar = ?, refresh_token = ?, checked_at = ?, admin = ? WHERE id = ?",
       s.name,
       s.avatar,
       s.refreshToken,
       s.checkedAt,
+      s.admin ? 1 : 0,
       hash,
     );
   }
@@ -954,10 +1024,11 @@ export class Store {
     return this.#all<Buddy>(
       `SELECT s.user_id AS id, s.name, s.avatar, max(s.seen_at) AS seenAt,
               (SELECT max(watching_at) FROM portal_sessions w WHERE w.user_id = s.user_id) AS watchingAt,
-              a.message AS away
+              a.message AS away, i.user_id IS NOT NULL AS invisible
        FROM portal_sessions s LEFT JOIN im_away a ON a.user_id = s.user_id
+         LEFT JOIN im_invisible i ON i.user_id = s.user_id
        GROUP BY s.user_id ORDER BY s.name COLLATE NOCASE`,
-    );
+    ).map((b) => ({ ...b, invisible: Boolean(b.invisible) }));
   }
 
   isBuddy(userId: string): boolean {
@@ -1026,5 +1097,118 @@ export class Store {
   /** Deletes messages sent before a time. */
   pruneMessages(before: number): number {
     return this.#run("DELETE FROM im_messages WHERE sent_at < ?", before);
+  }
+
+  // ---- invisible mode ----
+
+  setInvisible(userId: string, invisible: boolean): void {
+    if (invisible) this.#run("INSERT OR IGNORE INTO im_invisible VALUES (?)", userId);
+    else this.#run("DELETE FROM im_invisible WHERE user_id = ?", userId);
+  }
+
+  isInvisible(userId: string): boolean {
+    return this.#all("SELECT 1 FROM im_invisible WHERE user_id = ?", userId).length > 0;
+  }
+
+  // ---- the lobby chat room ----
+
+  /** A message from someone, or the room's own notice when `userId` is null. */
+  lobbySay(userId: string | null, name: string, body: string, now: number): LobbyMessage {
+    const id = Number(
+      this.#db.prepare("INSERT INTO lobby_messages (user_id, name, body, sent_at) VALUES (?, ?, ?, ?)")
+        .run(userId, name, body, now).lastInsertRowid,
+    );
+    return { id, userId, name, body, sentAt: now };
+  }
+
+  /** The latest messages, oldest first. `before` pages back by message ID. */
+  lobby(limit: number, before = Number.MAX_SAFE_INTEGER): LobbyMessage[] {
+    return this.#all<LobbyMessage>(
+      `SELECT id, user_id AS userId, name, body, sent_at AS sentAt FROM lobby_messages
+       WHERE id < ? ORDER BY id DESC LIMIT ?`,
+      before,
+      limit,
+    ).reverse();
+  }
+
+  pruneLobby(before: number): number {
+    return this.#run("DELETE FROM lobby_messages WHERE sent_at < ?", before);
+  }
+
+  // ---- reports from the portal ----
+
+  addReport(r: Omit<Report, "id" | "postedAt">): Report {
+    const id = Number(
+      this.#db.prepare("INSERT INTO reports (path, reason, user_id, name, at, skipped) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(r.path, r.reason, r.userId, r.name, r.at, r.skipped ? 1 : 0).lastInsertRowid,
+    );
+    return { ...r, id, postedAt: null };
+  }
+
+  /** How many of someone's reports since a time skipped the video. */
+  reportSkips(userId: string, since: number): number {
+    return this.#all<{ n: number }>(
+      "SELECT count(*) AS n FROM reports WHERE user_id = ? AND at >= ? AND skipped = 1",
+      userId,
+      since,
+    )[0]!.n;
+  }
+
+  reports(limit: number): Report[] {
+    return this.#reports("ORDER BY id DESC LIMIT ?", limit);
+  }
+
+  /** Reports not yet posted to Discord, oldest first. */
+  unpostedReports(limit: number): Report[] {
+    return this.#reports("WHERE posted_at IS NULL ORDER BY id LIMIT ?", limit);
+  }
+
+  markReportPosted(id: number, now: number): void {
+    this.#run("UPDATE reports SET posted_at = ? WHERE id = ?", now, id);
+  }
+
+  #reports(rest: string, ...args: unknown[]): Report[] {
+    return this.#all<Omit<Report, "skipped"> & { skipped: number }>(
+      `SELECT id, path, reason, user_id AS userId, name, at, skipped, posted_at AS postedAt FROM reports ${rest}`,
+      ...args,
+    ).map((r) => ({ ...r, skipped: r.skipped === 1 }));
+  }
+
+  // ---- admins ----
+
+  logAdmin(userId: string, name: string, action: string, detail: string, now: number): void {
+    this.#run(
+      "INSERT INTO admin_log (user_id, name, action, detail, at) VALUES (?, ?, ?, ?, ?)",
+      userId,
+      name,
+      action,
+      detail,
+      now,
+    );
+  }
+
+  adminLog(limit: number): AdminAction[] {
+    return this.#all<AdminAction>(
+      "SELECT id, user_id AS userId, name, action, detail, at FROM admin_log ORDER BY id DESC LIMIT ?",
+      limit,
+    );
+  }
+
+  // ---- settings changed live, over config.json ----
+
+  liveSetting(key: string): unknown {
+    const row = this.#all<{ value: string }>("SELECT value FROM live_settings WHERE key = ?", key)[0];
+    return row === undefined ? undefined : JSON.parse(row.value);
+  }
+
+  setLiveSetting(key: string, value: unknown): void {
+    if (value === undefined || value === null) this.#run("DELETE FROM live_settings WHERE key = ?", key);
+    else {
+      this.#run(
+        "INSERT INTO live_settings VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        key,
+        JSON.stringify(value),
+      );
+    }
   }
 }

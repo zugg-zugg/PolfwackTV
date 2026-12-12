@@ -1,6 +1,7 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { beat, waitBeating } from "../core/heartbeat.ts";
-import { databaseFile, env, loadSettings, snowflake } from "../core/config.ts";
+import { databaseFile, env, loadSettings, mediaDir, snowflake } from "../core/config.ts";
+import { Library } from "../core/library.ts";
 import { loadSigningKey } from "../core/jwt.ts";
 import { createLog } from "../core/log.ts";
 import { Store } from "../core/store.ts";
@@ -43,6 +44,9 @@ try {
     clientSecret: env("DISCORD_CLIENT_SECRET"),
     guildId: snowflake("GUILD_ID"),
     roleId: snowflake("WATCHER_ROLE_ID"),
+    // Optional: the role that gets the Control Panel. Its holders also need the watcher role.
+    adminRoleId: env("ADMIN_DISCORD_ROLE", "") ? snowflake("ADMIN_DISCORD_ROLE") : null,
+    logDir: env("LOG_DIR", ""),
     tls: security.tls
       ? { cert: readFileSync(security.tls.cert), key: readFileSync(security.tls.key) }
       : undefined,
@@ -62,7 +66,7 @@ const discord = new Discord({
 const server = createPortalServer({
   store,
   discord,
-  viewers: new Viewers({ store, discord, roleId: c.roleId, secret: c.clientSecret, log }),
+  viewers: new Viewers({ store, discord, roleId: c.roleId, adminRoleId: c.adminRoleId, secret: c.clientSecret, log }),
   key: loadSigningKey(env("SIGNING_KEY_FILE", "/data/portal-signing-key.pem")),
   settings: loadSettings(),
   log,
@@ -70,6 +74,9 @@ const server = createPortalServer({
   streamUrl: c.streamUrl,
   security: c.security,
   tls: c.tls,
+  logDir: c.logDir || undefined,
+  // Read-only, and only listed: the Control Panel searches it to build playlists.
+  library: existsSync(mediaDir()) ? new Library(mediaDir(), () => store.libraryRoots()) : undefined,
 });
 
 // The heartbeat proves the event loop and the database both still respond.

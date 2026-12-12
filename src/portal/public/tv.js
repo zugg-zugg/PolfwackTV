@@ -1,4 +1,5 @@
-// The PolfwackTV app: the stream, what's playing, what's next, and the vote to skip.
+// The PolfwackTV app: the stream, what's playing, what's next, the vote to skip,
+// reporting a broken video, and the lobby chat room everyone watching shares.
 // The video comes from the relay, which needs a token from /api/stream on every request.
 
 import { api, clock, duration, fill, h } from "./lib.js";
@@ -9,6 +10,10 @@ const WATCHING_MS = 20_000;
 /** Renew the token this long before it runs out. The relay ends the session at expiry. */
 const RENEW_BEFORE_MS = 30_000;
 const RETRY_MS = 5_000;
+const LOBBY_MAX = 1000;
+const LOBBY_SHOWN = 200;
+/** Must match the portal's list. */
+const REPORT_REASONS = ["Won't play", "Wrong video", "Audio out of sync", "Inappropriate", "Other"];
 
 /**
  * Builds the app. `logo()` makes the theme's logo image.
@@ -35,6 +40,17 @@ export function createTv({ logo, onSignedOut }) {
   const voteButton = h("button", { class: "btn", type: "button", onclick: vote }, "Vote to skip");
   const voteCount = h("div", { class: "count muted" });
   const voteMessage = h("div", { class: "count", role: "status" });
+  const reportButton = h("button", { class: "btn", type: "button", onclick: openReport }, "Report a problem…");
+  const reportForm = h("form", { class: "report-form", hidden: true, onsubmit: (e) => { e.preventDefault(); void report(); } });
+
+  // ---- the lobby: a tab beside the show info ----
+  const lobbyList = h("ol", { class: "lobby-list", "aria-live": "polite", "aria-label": "Lobby messages" });
+  const lobbyInput = h("input", { type: "text", maxlength: LOBBY_MAX, placeholder: "Say something to the room…", "aria-label": "Message the lobby" });
+  const lobbySend = h("button", { class: "btn", type: "submit" }, "Send");
+  const lobbyForm = h("form", { class: "lobby-form", onsubmit: (e) => { e.preventDefault(); void say(); } }, lobbyInput, lobbySend);
+  const lobbyBadge = h("span", { class: "tab-badge", hidden: true });
+  const infoTab = h("button", { class: "tv-tab active", type: "button", role: "tab", "aria-selected": "true", onclick: () => showTab("info") }, "Now showing");
+  const lobbyTab = h("button", { class: "tv-tab", type: "button", role: "tab", "aria-selected": "false", onclick: () => showTab("lobby") }, "Lobby", lobbyBadge);
 
   const el = h("div", { class: "tv" },
     h("div", { class: "tv-main" },
@@ -55,11 +71,16 @@ export function createTv({ logo, onSignedOut }) {
       ),
     ),
     h("aside", { class: "tv-side" },
-      h("fieldset", { class: "group" }, h("legend", {}, "Now showing"), nowTitle, progress, times, status),
-      h("fieldset", { class: "group" }, h("legend", {}, "Coming up"), showtimes),
-      h("fieldset", { class: "group" }, h("legend", {}, "In the audience"),
-        h("div", { class: "stat" }, viewers, h("span", {}, "watching")), watched),
-      h("fieldset", { class: "group vote" }, h("legend", {}, "Not feeling it?"), voteButton, voteCount, voteMessage),
+      h("div", { class: "tv-tabs", role: "tablist" }, infoTab, lobbyTab),
+      h("div", { class: "tv-pane info", role: "tabpanel" },
+        h("fieldset", { class: "group" }, h("legend", {}, "Now showing"), nowTitle, progress, times, status),
+        h("fieldset", { class: "group" }, h("legend", {}, "Coming up"), showtimes),
+        h("fieldset", { class: "group" }, h("legend", {}, "In the audience"),
+          h("div", { class: "stat" }, viewers, h("span", {}, "watching")), watched),
+        h("fieldset", { class: "group vote" }, h("legend", {}, "Not feeling it?"), voteButton, voteCount, voteMessage,
+          reportButton, reportForm),
+      ),
+      h("div", { class: "tv-pane lobby", role: "tabpanel", hidden: true }, lobbyList, lobbyForm),
     ),
   );
 
@@ -215,9 +236,112 @@ export function createTv({ logo, onSignedOut }) {
     void poll();
   }
 
+  // ---- reporting a problem ----
+
+  function openReport() {
+    sound.click();
+    if (!reportForm.hidden) return void (reportForm.hidden = true);
+    const detail = h("input", { type: "text", name: "detail", maxlength: 300, placeholder: "What's wrong? (needed for Other)", "aria-label": "Details" });
+    fill(reportForm,
+      h("div", { class: "muted" }, "What's wrong with this video? It's skipped and the admins are told."),
+      REPORT_REASONS.map((r, i) => h("label", { class: "report-reason" },
+        h("input", { type: "radio", name: "reason", value: r, checked: i === 0 }), r)),
+      detail,
+      h("div", { class: "im-row" },
+        h("button", { class: "btn", type: "button", onclick: () => { reportForm.hidden = true; } }, "Cancel"),
+        h("button", { class: "btn primary", type: "submit" }, "Report")),
+    );
+    reportForm.hidden = false;
+  }
+
+  async function report() {
+    const data = new FormData(reportForm);
+    const reason = String(data.get("reason"));
+    const detail = String(data.get("detail") ?? "").trim();
+    if (reason === "Other" && !detail) return void (voteMessage.textContent = "Say what's wrong first.");
+    try {
+      const r = await api("/api/report", { reason, detail: detail || undefined });
+      reportForm.hidden = true;
+      voteMessage.textContent = r.skipped
+        ? "Thanks: it's skipped, and the admins will look at it."
+        : `Thanks: it's logged for the admins. You've used your ${r.limit} report skips this hour, so it keeps playing.`;
+      sound.notify();
+    } catch (error) {
+      if (error.status === 401) return onSignedOut();
+      voteMessage.textContent = error.message;
+      sound.error();
+    }
+    void poll();
+  }
+
+  // ---- the lobby ----
+
+  let tab = "info";
+  let unseen = 0;
+  const seen = new Set();
+
+  function showTab(name) {
+    sound.click();
+    tab = name;
+    infoTab.classList.toggle("active", name === "info");
+    lobbyTab.classList.toggle("active", name === "lobby");
+    infoTab.setAttribute("aria-selected", String(name === "info"));
+    lobbyTab.setAttribute("aria-selected", String(name === "lobby"));
+    el.querySelector(".tv-pane.info").hidden = name !== "info";
+    el.querySelector(".tv-pane.lobby").hidden = name !== "lobby";
+    if (name === "lobby") {
+      unseen = 0;
+      lobbyBadge.hidden = true;
+      lobbyList.scrollTop = lobbyList.scrollHeight;
+      lobbyInput.focus();
+    }
+  }
+
+  function addLobby(m, quiet) {
+    if (seen.has(m.id)) return;
+    seen.add(m.id);
+    const atBottom = lobbyList.scrollHeight - lobbyList.scrollTop - lobbyList.clientHeight < 40;
+    const time = new Date(m.sentAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    lobbyList.append(m.userId === null
+      ? h("li", { class: "lobby-notice" }, h("span", { class: "lobby-time" }, time), " ", m.body)
+      : h("li", { class: m.userId === myId ? "mine" : "" },
+          h("span", { class: "lobby-time" }, time), " ", h("b", {}, `${m.name}:`), " ", m.body));
+    while (lobbyList.children.length > LOBBY_SHOWN) lobbyList.firstElementChild.remove();
+    if (atBottom || m.userId === myId) lobbyList.scrollTop = lobbyList.scrollHeight;
+    if (quiet || tab === "lobby" || m.userId === myId) return;
+    unseen++;
+    lobbyBadge.hidden = false;
+    lobbyBadge.textContent = unseen > 99 ? "99+" : String(unseen);
+  }
+
+  async function say() {
+    const body = lobbyInput.value.trim();
+    if (!body) return;
+    lobbySend.disabled = true;
+    try {
+      addLobby(await api("/api/lobby/say", { body }), true);
+      lobbyInput.value = "";
+    } catch (error) {
+      if (error.status === 401) return onSignedOut();
+      addLobby({ id: `err${Date.now()}`, userId: null, body: error.message, sentAt: Date.now() }, true);
+      sound.error();
+    } finally {
+      lobbySend.disabled = false;
+      lobbyInput.focus();
+    }
+  }
+
+  const onLobby = (e) => addLobby(e.detail, false);
+  window.addEventListener("pwtv:lobby", onLobby);
+  let myId = null;
+  api("/api/lobby")
+    .then((messages) => messages.forEach((m) => addLobby(m, true)))
+    .catch(() => {});
+
   async function me() {
     try {
       const m = await api("/api/me");
+      myId = m.id;
       watched.textContent = `You've watched ${duration(m.watchedSeconds)} here.`;
     } catch {
       // shown again next time
@@ -244,6 +368,7 @@ export function createTv({ logo, onSignedOut }) {
     el,
     close() {
       closed = true;
+      window.removeEventListener("pwtv:lobby", onLobby);
       timers.forEach(clearInterval);
       clearTimeout(renewTimer);
       clearTimeout(retryTimer);

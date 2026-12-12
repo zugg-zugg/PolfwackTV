@@ -1,12 +1,14 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Log } from "../core/log.ts";
-import type { Buddy, InstantMessage, Store } from "../core/store.ts";
+import type { Buddy, InstantMessage, LobbyMessage, Store } from "../core/store.ts";
 import type { Viewer, Viewers } from "./viewers.ts";
 
 /** How long messages are kept. Messages to someone offline wait this long for them. */
 export const KEEP_MESSAGES_MS = 30 * 24 * 3600_000;
 export const MESSAGE_MAX = 1000;
 export const AWAY_MAX = 200;
+/** How long the lobby chat room keeps its messages. */
+export const KEEP_LOBBY_MS = 7 * 24 * 3600_000;
 /** Each person may send this many messages per window. */
 const SENDS_PER_WINDOW = 20;
 const SEND_WINDOW_MS = 20_000;
@@ -31,6 +33,8 @@ export interface BuddyView {
   online: boolean;
   watching: boolean;
   away: string | null;
+  /** Only ever true on your own entry: others who are invisible look offline. */
+  invisible: boolean;
 }
 
 export class Messenger {
@@ -66,23 +70,58 @@ export class Messenger {
   prune(): void {
     const n = this.#store.pruneMessages(this.#now() - KEEP_MESSAGES_MS);
     if (n > 0) this.#log.info({ source: "portal", messages: n }, "messenger: old messages deleted");
+    this.#store.pruneLobby(this.#now() - KEEP_LOBBY_MS);
   }
 
   online(userId: string): boolean {
     return (this.#streams.get(userId)?.size ?? 0) > 0;
   }
 
-  /** Everyone who may be messaged, with whether they are here now. */
-  buddies(watchGapMs: number): BuddyView[] {
+  /**
+   * Everyone who may be messaged, as `viewerId` sees them. People who are
+   * invisible look offline and not watching to everyone else.
+   */
+  buddies(watchGapMs: number, viewerId: string): BuddyView[] {
     const t = this.#now();
-    return this.#store.buddies().map((b: Buddy) => ({
-      id: b.id,
-      name: b.name,
-      avatar: b.avatar,
-      online: this.online(b.id),
-      watching: b.watchingAt !== null && t - b.watchingAt <= watchGapMs,
-      away: b.away,
-    }));
+    return this.#store.buddies().map((b: Buddy) => {
+      const hidden = b.invisible && b.id !== viewerId;
+      return {
+        id: b.id,
+        name: b.name,
+        avatar: b.avatar,
+        online: !hidden && this.online(b.id),
+        watching: !hidden && b.watchingAt !== null && t - b.watchingAt <= watchGapMs,
+        away: hidden ? null : b.away,
+        invisible: b.invisible && b.id === viewerId,
+      };
+    });
+  }
+
+  setInvisible(viewer: Viewer, invisible: boolean): boolean {
+    this.#store.setInvisible(viewer.userId, invisible);
+    this.presenceChanged();
+    return invisible;
+  }
+
+  // ---- the lobby chat room ----
+
+  /** Someone's message to the room. */
+  lobbySay(from: Viewer, text: string): LobbyMessage {
+    const body = text.replace(/\r\n?/g, "\n").trim();
+    if (body === "") throw new MessengerError(400, "Type a message first.");
+    if (body.length > MESSAGE_MAX) throw new MessengerError(400, `Messages can be up to ${MESSAGE_MAX} characters.`);
+    if (this.#tooMany(from.userId)) throw new MessengerError(429, "Slow down: you're sending messages too fast.");
+    return this.#lobby(this.#store.lobbySay(from.userId, from.name, body, this.#now()));
+  }
+
+  /** The room's own notice, such as what's playing now. */
+  lobbyNotice(text: string): LobbyMessage {
+    return this.#lobby(this.#store.lobbySay(null, "PolfwackTV", text, this.#now()));
+  }
+
+  #lobby(message: LobbyMessage): LobbyMessage {
+    this.#broadcast(`event: lobby\ndata: ${JSON.stringify(message)}\n\n`);
+    return message;
   }
 
   /** Opens a viewer's event stream. Returns false if too many are open. */

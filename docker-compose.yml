@@ -38,6 +38,8 @@ services:
       VOICE_CHANNEL_ID: ${VOICE_CHANNEL_ID:?set VOICE_CHANNEL_ID in .env}
       DJ_ROLE_ID: ${DJ_ROLE_ID:-}
       CONTROL_CHANNEL_ID: ${CONTROL_CHANNEL_ID:-}
+      # Optional: where reports from the watch portal are posted.
+      REPORT_CHANNEL_ID: ${REPORT_CHANNEL_ID:-}
       LOG_DIR: /data/logs
 
   # PolfwackTV, the watch page. Discord login for members with the watcher role.
@@ -48,6 +50,8 @@ services:
     ports:
       - "${PORTAL_BIND:-0.0.0.0}:${PORTAL_PORT:-8096}:8080"
     volumes:
+      # Read-only and never served: only listed, so admins can search it in the Control Panel.
+      - "${MEDIA_PATH:?set MEDIA_PATH in .env}:/media:ro"
       - ./config:/config:ro
       # Shares the database with the bot, and keeps the key that signs stream tokens.
       - "${DATA_PATH:-data}:/data"
@@ -58,6 +62,8 @@ services:
       DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET:?set DISCORD_CLIENT_SECRET in .env}
       GUILD_ID: ${GUILD_ID:?set GUILD_ID in .env}
       WATCHER_ROLE_ID: ${WATCHER_ROLE_ID:?set WATCHER_ROLE_ID in .env}
+      # Optional: members with this role also get the Control Panel.
+      ADMIN_DISCORD_ROLE: ${ADMIN_DISCORD_ROLE:-}
       LOG_DIR: /data/logs
       PORTAL_TRUSTED_PROXIES: ${PORTAL_TRUSTED_PROXIES:-}
       PORTAL_ALLOWED_HOSTS: ${PORTAL_ALLOWED_HOSTS:-}

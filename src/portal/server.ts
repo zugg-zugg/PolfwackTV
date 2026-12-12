@@ -6,13 +6,15 @@ import { extname, join, relative, sep } from "node:path";
 import { z } from "zod";
 import { ACCESS, definitions } from "../bot/commands.ts";
 import type { Settings } from "../core/config.ts";
+import { reportSkipsPerHour, voteRatio } from "../core/live-settings.ts";
 import { relayToken, type SigningKey, STREAM_PATH } from "../core/jwt.ts";
-import { title } from "../core/library.ts";
+import { type Library, title } from "../core/library.ts";
 import type { Log } from "../core/log.ts";
 import { type Store, WATCH_GAP_MS } from "../core/store.ts";
 import { audience, tally } from "../core/votes.ts";
 import { type Client, clientOf, hostAllowed, NO_SECURITY, type Security } from "../web/security.ts";
 import type { Discord } from "./discord.ts";
+import { adminRoutes } from "./admin.ts";
 import { AWAY_MAX, MESSAGE_MAX, Messenger, MessengerError } from "./messenger.ts";
 import { LoginRefused, readCookie, SESSION_MAX_AGE_S, sessionCookie, type Viewer, type Viewers } from "./viewers.ts";
 
@@ -32,6 +34,10 @@ export interface PortalDeps {
   publicDir?: string;
   /** hls.js, served to browsers from here rather than a CDN. */
   hlsJsFile?: string;
+  /** Where the services write their log files, for the Control Panel. */
+  logDir?: string;
+  /** The media library, so admins can find videos to add. */
+  library?: Library;
   now?: () => number;
 }
 
@@ -58,7 +64,15 @@ const TYPES: Record<string, string> = {
   ".ico": "image/x-icon",
 };
 
-class HttpError extends Error {
+export type PortalHandler = (ctx: {
+  req: IncomingMessage;
+  res: ServerResponse;
+  client: Client;
+  url: URL;
+  viewer: Viewer;
+}) => unknown;
+
+export class HttpError extends Error {
   readonly status: number;
   constructor(status: number, message: string) {
     super(message);
@@ -66,18 +80,32 @@ class HttpError extends Error {
   }
 }
 
+const REPORT_DETAIL_MAX = 300;
+export const REPORT_REASONS = ["Won't play", "Wrong video", "Audio out of sync", "Inappropriate", "Other"] as const;
+
+
 const userId = z.string().regex(/^\d{5,20}$/, "Not a Discord user ID.");
 const Bodies = {
   watching: z.object({ playing: z.boolean() }),
   send: z.object({ to: userId, body: z.string().max(MESSAGE_MAX * 2) }),
   read: z.object({ from: userId }),
   away: z.object({ message: z.string().max(AWAY_MAX * 2).nullable() }),
+  invisible: z.object({ invisible: z.boolean() }),
+  lobby: z.object({ body: z.string().max(MESSAGE_MAX * 2) }),
+  report: z.object({
+    reason: z.enum(REPORT_REASONS),
+    detail: z.string().max(REPORT_DETAIL_MAX * 2).optional(),
+  }),
 };
 const CONVERSATION_PAGE = 50;
+const LOBBY_PAGE = 50;
+const REPORT_WINDOW_MS = 3600_000;
+/** Checks this often for a new video, to announce it in the lobby. */
+const ANNOUNCE_MS = 2_000;
 /** Returned by a handler that has taken over the response, such as an event stream. */
 const STREAMING = Symbol("streaming");
 
-/** The watch portal: Discord login, then the player page. No admin routes exist here. */
+/** The watch portal: Discord login, then the player page, and the Control Panel for admins. */
 export function createPortalServer(deps: PortalDeps): Server {
   const { store, viewers, discord, key, log } = deps;
   const now = deps.now ?? Date.now;
@@ -128,7 +156,7 @@ export function createPortalServer(deps: PortalDeps): Server {
     const streamer = store.streamer();
     const watching = audience(store, t);
     const votes = store.votes();
-    const count = tally(votes, watching, deps.settings.voteSkipRatio);
+    const count = tally(votes, watching, voteRatio(store, deps.settings));
     return {
       title: p.path === null ? null : title(p.path),
       position: p.position,
@@ -142,7 +170,7 @@ export function createPortalServer(deps: PortalDeps): Server {
     };
   }
 
-  type Handler = (ctx: { req: IncomingMessage; res: ServerResponse; client: Client; url: URL; viewer: Viewer }) => unknown;
+  type Handler = PortalHandler;
 
   /** All need a signed-in viewer. */
   const api: Record<string, Handler> = {
@@ -151,6 +179,8 @@ export function createPortalServer(deps: PortalDeps): Server {
       name: viewer.name,
       avatar: viewer.avatar,
       watchedSeconds: store.watchSeconds(viewer.userId),
+      admin: viewer.admin,
+      invisible: store.isInvisible(viewer.userId),
     }),
 
     "GET /api/stream": ({ viewer }) => ({
@@ -178,17 +208,43 @@ export function createPortalServer(deps: PortalDeps): Server {
       if (p.path === null) throw new HttpError(409, "Nothing is playing.");
       const votes = store.vote(p.playId, viewer.userId);
       if (!votes) throw new HttpError(409, "That video just ended.");
-      const result = tally(votes, audience(store, t), deps.settings.voteSkipRatio);
+      const result = tally(votes, audience(store, t), voteRatio(store, deps.settings));
       log.info({ source: "portal", user: viewer.userId, name: viewer.name, ...result }, "portal: vote to skip");
-      if (result.passed) store.advance(p.playId, "vote");
+      if (result.passed && store.advance(p.playId, "vote")) {
+        messenger.lobbyNotice(`Vote passed: skipped ${title(p.path)}.`);
+      }
       return result;
     },
+
+    "POST /api/report": async ({ req, viewer }) => {
+      const { reason, detail } = parse(Bodies.report, await readJson(req));
+      const note = detail?.trim().slice(0, REPORT_DETAIL_MAX) ?? "";
+      if (reason === "Other" && note === "") throw new HttpError(400, "Say what's wrong.");
+      const p = store.player();
+      if (p.path === null) throw new HttpError(409, "Nothing is playing.");
+      const t = now();
+      const full = note ? `${reason}: ${note}` : reason;
+      const limit = reportSkipsPerHour(store);
+      const skips = store.reportSkips(viewer.userId, t - REPORT_WINDOW_MS) < limit;
+      store.addReport({ path: p.path, reason: full, userId: viewer.userId, name: viewer.name, at: t, skipped: skips });
+      log.info({ source: "portal", user: viewer.userId, name: viewer.name, path: p.path, reason: full, skipped: skips }, "portal: report");
+      if (!skips) return { skipped: false, limit };
+      store.flag(p.path, "user", full, viewer.userId);
+      if (store.advance(p.playId, "reported")) messenger.lobbyNotice(`${viewer.name} reported ${title(p.path)} (${reason}), so it was skipped.`);
+      return { skipped: true, limit };
+    },
+
+    // ---- the lobby chat room ----
+
+    "GET /api/lobby": ({ url }) => store.lobby(LOBBY_PAGE, Number(url.searchParams.get("before")) || undefined),
+
+    "POST /api/lobby/say": async ({ req, viewer }) => messenger.lobbySay(viewer, parse(Bodies.lobby, await readJson(req)).body),
 
     // ---- instant messenger ----
 
     "GET /api/im/buddies": ({ viewer }) => ({
       me: viewer.userId,
-      buddies: messenger.buddies(WATCH_GAP_MS),
+      buddies: messenger.buddies(WATCH_GAP_MS, viewer.userId),
       unread: store.unread(viewer.userId),
     }),
 
@@ -216,6 +272,13 @@ export function createPortalServer(deps: PortalDeps): Server {
     "POST /api/im/away": async ({ req, viewer }) => ({
       away: messenger.setAway(viewer, parse(Bodies.away, await readJson(req)).message),
     }),
+
+    "POST /api/im/invisible": async ({ req, viewer }) => ({
+      invisible: messenger.setInvisible(viewer, parse(Bodies.invisible, await readJson(req)).invisible),
+    }),
+
+    // ---- Control Panel: admins only, checked in handle() ----
+    ...adminRoutes({ store, settings: deps.settings, log, now, logDir: deps.logDir, messenger, library: deps.library }),
 
     "POST /api/logout": async ({ req, res, viewer }) => {
       await viewers.logout(req.headers.cookie);
@@ -284,6 +347,7 @@ export function createPortalServer(deps: PortalDeps): Server {
         res.setHeader("Set-Cookie", sessionCookie("", 0, secureCookies));
         return send(res, 401, { error: "Please log in." });
       }
+      if (url.pathname.startsWith("/api/admin/") && !viewer.admin) return send(res, 403, { error: "Admins only." });
       const result = await route({ req, res, client, url, viewer });
       if (result !== STREAMING) send(res, 200, result);
       return;
@@ -324,17 +388,29 @@ export function createPortalServer(deps: PortalDeps): Server {
     : createServer(listener);
   server.headersTimeout = 20_000;
   server.requestTimeout = 60_000;
-  server.on("close", () => messenger.close());
+  // Announce each new video in the lobby.
+  let announced = store.player().playId;
+  const announcer = setInterval(() => {
+    const p = store.player();
+    if (p.playId === announced) return;
+    announced = p.playId;
+    if (p.path !== null) messenger.lobbyNotice(`Now playing: ${title(p.path)}`);
+  }, ANNOUNCE_MS);
+  announcer.unref();
+  server.on("close", () => {
+    clearInterval(announcer);
+    messenger.close();
+  });
   return server;
 }
 
-function parse<T extends z.ZodType>(schema: T, body: unknown): z.infer<T> {
+export function parse<T extends z.ZodType>(schema: T, body: unknown): z.infer<T> {
   const result = schema.safeParse(body);
   if (!result.success) throw new HttpError(400, result.error.issues.map((i) => i.message).join("; "));
   return result.data;
 }
 
-async function readJson(req: IncomingMessage): Promise<unknown> {
+export async function readJson(req: IncomingMessage): Promise<unknown> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {

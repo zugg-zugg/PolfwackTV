@@ -11,8 +11,11 @@ import {
   handleCommand,
   listenerIds,
 } from "./commands.ts";
+import { postReports } from "./reports.ts";
 
 const RESCAN_MS = 5 * 60_000;
+const REPORTS_MS = 5_000;
+const REPORT_WARN_MS = 10 * 60_000;
 const MAX_OFFLINE_MS = 5 * 60_000;
 
 const log = createLog("bot");
@@ -37,6 +40,8 @@ const deps: BotDeps = {
   controlChannelId: process.env.CONTROL_CHANNEL_ID?.trim() ? snowflake("CONTROL_CHANNEL_ID") : "",
   djRoleId: process.env.DJ_ROLE_ID?.trim() ?? "",
 };
+// Optional: where reports from the watch portal are posted.
+const reportChannelId = process.env.REPORT_CHANNEL_ID?.trim() ? snowflake("REPORT_CHANNEL_ID") : "";
 
 const scan = () =>
   deps.library
@@ -81,6 +86,29 @@ client.on(Events.VoiceStateUpdate, (before, after) => {
 setInterval(() => {
   if (client.ws.status === Status.Ready) reportViewers();
 }, 30_000);
+
+// Reports made on the watch portal, posted to the report channel.
+let reportWarnedAt = 0;
+let posting = false;
+if (reportChannelId) {
+  setInterval(async () => {
+    if (posting || client.ws.status !== Status.Ready) return;
+    posting = true;
+    try {
+      const channel = await client.channels.fetch(reportChannelId);
+      if (!channel?.isSendable()) throw new Error("the bot can't send messages in REPORT_CHANNEL_ID");
+      await postReports(store, (text) => channel.send({ content: text, allowedMentions: { parse: [] } }));
+    } catch (error) {
+      // Kept for the next try. Warn now and then, not every few seconds.
+      if (Date.now() - reportWarnedAt > REPORT_WARN_MS) {
+        reportWarnedAt = Date.now();
+        log.warn({ err: error }, "could not post reports to Discord: check REPORT_CHANNEL_ID and the bot's Send Messages permission there");
+      }
+    } finally {
+      posting = false;
+    }
+  }, REPORTS_MS);
+}
 
 // discord.js reconnects by itself. Restart only if that has not worked for a while.
 let onlineAt = Date.now();
