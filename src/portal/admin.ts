@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Settings } from "../core/config.ts";
-import { type Library, title } from "../core/library.ts";
+import { inFolder, type Library, title } from "../core/library.ts";
 import { DEFAULT_REPORT_SKIPS, reportSkipsPerHour, voteRatio } from "../core/live-settings.ts";
 import type { Log } from "../core/log.ts";
 import type { Store } from "../core/store.ts";
@@ -16,6 +16,9 @@ const SEARCH_LIMIT = 200;
 const BULK_LIMIT = 5_000;
 /** The file list is read again when older than this. */
 const RESCAN_MS = 5 * 60_000;
+
+/** "TV/Show/" -> "TV/Show" */
+const trimSlashes = (s: string) => s.trim().replaceAll("\\", "/").replace(/^\/+|\/+$/g, "");
 
 const libraryPath = z.string().min(1).max(4096);
 const playlistName = z
@@ -33,6 +36,7 @@ const Bodies = {
   append: z.object({ name: z.string(), paths: z.array(libraryPath).min(1).max(BULK_LIMIT) }),
   removeItem: z.object({ name: z.string(), index: z.int().min(0) }),
   rename: z.object({ name: z.string(), to: playlistName }),
+  appendFolder: z.object({ name: z.string(), folder: z.string().min(1).max(4096) }),
   settings: z.object({
     voteSkipRatio: z.number().gt(0).max(1).nullable().optional(),
     reportSkipsPerHour: z.int().min(0).max(100).nullable().optional(),
@@ -160,6 +164,43 @@ export function adminRoutes(d: AdminDeps): Record<string, PortalHandler> {
       if (q.length < 2) return { results: [], total: 0 };
       const found = (await library()).search(q);
       return { results: found.slice(0, SEARCH_LIMIT).map(video), total: found.length };
+    },
+
+    /** The folders inside one folder of the library, worked out from the scanned files. */
+    "GET /api/admin/folders": async ({ url }) => {
+      const files = (await library()).files;
+      const dir = trimSlashes(url.searchParams.get("dir") ?? "");
+      const inside = dir === "" ? files : inFolder(files, dir);
+      if (dir !== "" && inside.length === 0) throw new HttpError(404, "No videos in that folder.");
+      const prefix = dir === "" ? "" : `${dir}/`;
+      const counts = new Map<string, number>();
+      let here = 0;
+      for (const f of inside) {
+        const rest = f.slice(prefix.length);
+        const slash = rest.indexOf("/");
+        if (slash < 0) here++;
+        else counts.set(rest.slice(0, slash), (counts.get(rest.slice(0, slash)) ?? 0) + 1);
+      }
+      return {
+        dir,
+        videos: inside.length,
+        here,
+        folders: [...counts]
+          .sort(([a], [b]) => a.localeCompare(b, "en", { numeric: true }))
+          .map(([name, videos]) => ({ name, path: prefix + name, videos })),
+      };
+    },
+
+    "POST /api/admin/playlists/append-folder": async ({ req, viewer }) => {
+      const { name, folder } = await body(Bodies.appendFolder, req);
+      const p = playlist(name);
+      fixed(p);
+      const paths = inFolder((await library()).files, trimSlashes(folder));
+      if (paths.length === 0) throw new HttpError(400, "There are no videos in that folder.");
+      if (paths.length > BULK_LIMIT) throw new HttpError(400, `That folder has more than ${BULK_LIMIT} videos. Choose a smaller one.`);
+      store.setPlaylistItems(p.name, [...store.playlistItems(p.name), ...paths]);
+      did(viewer, "playlist add folder", { playlist: p.name, folder, videos: paths.length });
+      return { added: paths.length };
     },
 
     "GET /api/admin/playlists": () => ({

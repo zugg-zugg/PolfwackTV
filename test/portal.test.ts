@@ -14,6 +14,19 @@ import { Discord } from "../src/portal/discord.ts";
 import { createPortalServer, STREAM_TOKEN_TTL_S } from "../src/portal/server.ts";
 import { RECHECK_MS, Viewers } from "../src/portal/viewers.ts";
 import { log, tempDir } from "./helpers.ts";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { Library } from "../src/core/library.ts";
+
+/** A media folder holding empty files at these paths. */
+function makeLibrary(dir: string, files: string[]): Library {
+  const root = join(dir, "media");
+  for (const f of files) {
+    mkdirSync(dirname(join(root, f)), { recursive: true });
+    writeFileSync(join(root, f), "");
+  }
+  return new Library(root);
+}
 
 const GUILD = "100000000000000001";
 const ROLE = "200000000000000002";
@@ -94,7 +107,7 @@ async function fakeDiscord(t: TestContext) {
   };
 }
 
-async function start(t: TestContext, adminRoleId?: string) {
+async function start(t: TestContext, adminRoleId?: string, media?: string[]) {
   const discordFake = await fakeDiscord(t);
   // Not tempDir(): on Windows the database must be closed before its folder can go.
   const dir = mkdtempSync(join(tmpdir(), "portal-test-"));
@@ -125,6 +138,7 @@ async function start(t: TestContext, adminRoleId?: string) {
     publicUrl: "https://watch.example.test",
     streamUrl: STREAM,
     now: () => clock.now,
+    library: media && makeLibrary(dir, media),
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   cleanup.push(() => {
@@ -550,4 +564,26 @@ test("the Control Panel is for the admin role only, and records who did what", a
   assert.deepEqual(audit.map((r: any) => r.action), ["setting", "setting", "skip"]);
   assert.equal(audit[2].name, "User 500000000000000005");
   assert.equal((await call("/api/admin/settings", { cookie: admin, method: "POST", body: { voteSkipRatio: null } })).json.voteSkipRatio, 0.5);
+});
+
+test("admins can browse the library's folders and add a whole one to a playlist", async (t) => {
+  const ADMIN = "900000000000000009";
+  const media = ["TV/Show/S1/E1.mkv", "TV/Show/S1/E2.mkv", "TV/Show/S2/E1.mkv", "TV/Other/A.mp4", "Movies/Heat.mkv"];
+  const { call, login, store } = await start(t, ADMIN, media);
+  const admin = await login(user("500000000000000005", [ROLE, ADMIN]));
+  const viewer = await login(user("400000000000000004"));
+  assert.equal((await call("/api/admin/folders", { cookie: viewer })).status, 403);
+
+  const top = (await call("/api/admin/folders", { cookie: admin })).json;
+  assert.deepEqual(top.folders.map((f: any) => [f.path, f.videos]), [["Movies", 1], ["TV", 4]]);
+  const show = (await call("/api/admin/folders?dir=TV/Show", { cookie: admin })).json;
+  assert.deepEqual(show.folders.map((f: any) => [f.name, f.videos]), [["S1", 2], ["S2", 1]]);
+  assert.equal(show.videos, 3);
+  assert.equal((await call("/api/admin/folders?dir=../etc", { cookie: admin })).status, 404);
+
+  assert.equal((await call("/api/admin/playlists/create", { cookie: admin, method: "POST", body: { name: "Shows", paths: [] } })).status, 200);
+  const added = await call("/api/admin/playlists/append-folder", { cookie: admin, method: "POST", body: { name: "Shows", folder: "TV/Show/" } });
+  assert.deepEqual(added.json, { added: 3 });
+  assert.deepEqual(store.playlistItems("Shows"), ["TV/Show/S1/E1.mkv", "TV/Show/S1/E2.mkv", "TV/Show/S2/E1.mkv"]);
+  assert.equal((await call("/api/admin/playlists/append-folder", { cookie: admin, method: "POST", body: { name: "Shows", folder: "Nope" } })).status, 400);
 });
