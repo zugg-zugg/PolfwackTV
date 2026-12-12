@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Polfwack Casino: design previews</title>
+<style>
+  body { margin: 0; padding: 24px; background: #3a6ea5 url() ; font: 12px Tahoma, Verdana, sans-serif; color: #000; }
+  h1 { color: #fff; font: bold 18px Tahoma; margin: 0 0 4px; text-shadow: 1px 1px 0 #000; }
+  .note { color: #e8f0ff; margin: 0 0 18px; max-width: 900px; }
+  .row { display: flex; gap: 28px; flex-wrap: wrap; align-items: flex-start; margin-bottom: 34px; }
+  .label { color: #fff; font-weight: bold; margin: 0 0 6px; }
+
+  /* ---- Option A: 98-era shareware (grey bevels) ---- */
+  .w98 { background: #c0c0c0; border: 2px solid; border-color: #fff #404040 #404040 #fff; box-shadow: 1px 1px 0 #000; width: 460px; }
+  .w98 .tb { background: linear-gradient(90deg, #000080, #1084d0); color: #fff; font-weight: bold; padding: 3px 4px; display: flex; align-items: center; gap: 4px; }
+  .w98 .tb span { flex: 1; }
+  .w98 .tb i { width: 16px; height: 14px; background: #c0c0c0; border: 1px solid; border-color: #fff #404040 #404040 #fff; font: bold 10px/12px Tahoma; color: #000; text-align: center; font-style: normal; }
+  .w98 .menu { padding: 2px 6px; border-bottom: 1px solid #808080; }
+  .w98 .menu u { margin-right: 10px; text-decoration: none; }
+  .w98 .body { padding: 10px; }
+  .felt { background: radial-gradient(#1f7a3a, #0b4a1f); border: 2px solid; border-color: #404040 #fff #fff #404040; padding: 12px; color: #ffe680; }
+  .marquee98 { font: bold 26px "Times New Roman", serif; color: #ffd400; text-align: center; text-shadow: 2px 2px 0 #7a0000, -1px -1px 0 #000; letter-spacing: 2px; }
+  .sub98 { text-align: center; color: #fff; font: italic 11px Georgia; margin-bottom: 10px; }
+  .games { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .game { background: #c0c0c0; color: #000; border: 2px solid; border-color: #fff #404040 #404040 #fff; padding: 6px; text-align: center; font-weight: bold; }
+  .game.soon { color: #808080; text-shadow: 1px 1px 0 #fff; }
+  .game svg { display: block; margin: 0 auto 4px; }
+  .status98 { display: flex; gap: 2px; margin-top: 8px; }
+  .status98 div { flex: 1; border: 1px solid; border-color: #808080 #fff #fff #808080; padding: 2px 4px; }
+  .btn98 { background: #c0c0c0; border: 2px solid; border-color: #fff #404040 #404040 #fff; padding: 3px 12px; font: 12px Tahoma; }
+  .sel98 { font: 12px Tahoma; }
+
+  /* ---- Option B: XP Luna (blue, glossy) ---- */
+  .xp { width: 460px; border-radius: 8px 8px 0 0; background: #ece9d8; border: 1px solid #0831d9; box-shadow: 2px 3px 8px rgba(0,0,0,.4); overflow: hidden; }
+  .xp .tb { background: linear-gradient(#0997ff, #0053ee 8%, #0050ee 40%, #06f 88%, #003dd7); color: #fff; font: bold 13px Trebuchet MS; padding: 5px 6px; display: flex; gap: 4px; align-items: center; text-shadow: 1px 1px #0f1089; }
+  .xp .tb span { flex: 1; }
+  .xp .tb i { width: 21px; height: 21px; border-radius: 3px; border: 1px solid #fff; background: linear-gradient(#3c8cff, #1757d8); font: bold 12px/19px Tahoma; text-align: center; font-style: normal; }
+  .xp .tb i.x { background: linear-gradient(#e78c6c, #c4401a); }
+  .xp .body { padding: 10px; }
+  .xpfelt { border-radius: 6px; background: radial-gradient(ellipse at top, #2e9f52, #0b5223); padding: 12px; box-shadow: inset 0 0 0 3px #b8860b, inset 0 0 0 5px #5a3e00; }
+  .marqueexp { font: bold italic 26px Trebuchet MS; text-align: center; color: #fff6c0; text-shadow: 0 0 6px #ffcc00, 2px 2px 0 #7a0000; }
+  .xpgame { background: linear-gradient(#fff, #dde6f7); border: 1px solid #7f9db9; border-radius: 6px; padding: 6px; text-align: center; font-weight: bold; color: #0b3f7a; }
+  .xpgame.soon { opacity: .55; }
+  .xpbtn { background: linear-gradient(#fff, #ece9d8 85%, #d6d0bc); border: 1px solid #003c74; border-radius: 3px; padding: 3px 14px; font: 12px Tahoma; }
+  .xpstatus { display: flex; justify-content: space-between; margin-top: 8px; padding: 3px 6px; background: linear-gradient(#f4f3ee, #dcd8c8); border-top: 1px solid #fff; }
+
+  /* ---- shared Plinkko board ---- */
+  .table { display: grid; grid-template-columns: 150px 1fr; gap: 8px; }
+  .panel label { display: block; margin: 6px 0 2px; }
+  .panel input, .panel select { width: 100%; box-sizing: border-box; font: 12px Tahoma; }
+  .table > div { min-width: 0; }
+  .board { display: block; width: 100%; height: 240px; }
+  .slots { display: flex; gap: 2px; }
+  .slots div { flex: 1; min-width: 0; overflow: hidden; letter-spacing: -0.5px; text-align: center; font: bold 8px Tahoma; padding: 3px 0; border-radius: 2px; color: #000; }
+  .lcd { font: bold 14px "Courier New", monospace; background: #000; color: #36ff3a; padding: 3px 6px; border: 2px solid; border-color: #404040 #fff #fff #404040; }
+  .history { display: flex; gap: 2px; margin-top: 6px; }
+  .history span { font: bold 10px Tahoma; padding: 2px 4px; border-radius: 2px; }
+</style>
+</head>
+<body>
+<h1>Polfwack Casino: design previews (nothing here is built yet)</h1>
+<p class="note">Two looks for the casino app on the PolfOS desktop. <b>A</b> is a 1998-style shareware game: grey bevels, a navy title bar, menus and a status bar. <b>B</b> matches PolfOS's XP Luna windows: glossy blue, rounded buttons, gold-trimmed felt. Both use the same Plinkko table. Pick one, or mix them (for example, A's chunky game feel inside B's window).</p>
+
+<div class="row">
+  <div>
+    <div class="label">A1. Launcher: "Polfwack Casino 98"</div>
+    <div class="w98">
+      <div class="tb">🎰 <span>Polfwack Casino 98 - Lobby</span><i>_</i><i>□</i><i>×</i></div>
+      <div class="menu"><u><b>G</b>ame</u><u><b>W</b>allet</u><u><b>F</b>airness</u><u><b>H</b>elp</u></div>
+      <div class="body">
+        <div class="felt">
+          <div class="marquee98">★ POLFWACK CASINO ★</div>
+          <div class="sub98">Est. 1998 · Pick a table</div>
+          <div class="games">
+            <div class="game"><svg width="48" height="40" id="mini1"></svg>Plinkko</div>
+            <div class="game soon">🂡<br>Blackjack<br><small>coming soon</small></div>
+            <div class="game soon">🎡<br>Roulette<br><small>coming soon</small></div>
+          </div>
+        </div>
+        <div class="status98"><div>Player: Polfwacker</div><div>Credits: 12,450</div><div>Edge 1.00 %</div></div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="label">B1. Launcher: XP style</div>
+    <div class="xp">
+      <div class="tb">🎰 <span>Polfwack Casino</span><i>_</i><i>□</i><i class="x">×</i></div>
+      <div class="body">
+        <div class="xpfelt">
+          <div class="marqueexp">Polfwack Casino</div>
+          <div class="sub98">Pick a table</div>
+          <div class="games">
+            <div class="xpgame"><svg width="48" height="40" id="mini2"></svg>Plinkko</div>
+            <div class="xpgame soon">🂡<br>Blackjack<br><small>coming soon</small></div>
+            <div class="xpgame soon">🎡<br>Roulette<br><small>coming soon</small></div>
+          </div>
+        </div>
+      </div>
+      <div class="xpstatus"><span>Polfwacker</span><span>Credits: <b>12,450</b></span><span>Provably fair ✔</span></div>
+    </div>
+  </div>
+</div>
+
+<div class="row">
+  <div>
+    <div class="label">A2. Plinkko table, 98 style (16 rows, high risk)</div>
+    <div class="w98" style="width:560px">
+      <div class="tb">🔻 <span>Plinkko - Polfwack Casino 98</span><i>_</i><i>□</i><i>×</i></div>
+      <div class="menu"><u><b>G</b>ame</u><u><b>S</b>eeds</u><u><b>H</b>istory</u><u><b>H</b>elp</u></div>
+      <div class="body table">
+        <div class="panel">
+          <div class="lcd">12,450 cr</div>
+          <label>Bet</label><input value="100"> 
+          <div style="display:flex;gap:2px;margin-top:2px"><button class="btn98">½</button><button class="btn98">2×</button></div>
+          <label>Risk</label><select class="sel98"><option>High</option></select>
+          <label>Rows</label><select class="sel98"><option>16</option></select>
+          <button class="btn98" style="width:100%;margin-top:10px;font-weight:bold">DROP!</button>
+          <label style="margin-top:10px">Auto-drop</label><button class="btn98" style="width:100%">Auto…</button>
+        </div>
+        <div class="felt" style="padding:6px">
+          <svg class="board" width="100%" viewBox="0 0 360 250" id="board1"></svg>
+          <div class="slots" id="slots1"></div>
+          <div class="history" id="hist1"></div>
+        </div>
+      </div>
+      <div class="body" style="padding-top:0"><div class="status98"><div>Last: 3.4× → +240</div><div>Nonce 41</div><div>Seed hash 9f3c…e1</div></div></div>
+    </div>
+  </div>
+  <div>
+    <div class="label">B2. Plinkko table, XP style</div>
+    <div class="xp" style="width:560px">
+      <div class="tb">🔻 <span>Plinkko</span><i>_</i><i>□</i><i class="x">×</i></div>
+      <div class="body table">
+        <div class="panel">
+          <div style="font:bold 16px Trebuchet MS;color:#0b3f7a">12,450 <small>credits</small></div>
+          <label>Bet</label><input value="100">
+          <label>Risk</label><select><option>High</option></select>
+          <label>Rows</label><select><option>16</option></select>
+          <button class="xpbtn" style="width:100%;margin-top:10px;font-weight:bold;background:linear-gradient(#8fe07a,#2f9a1f);color:#fff;border-color:#1d6612">Drop</button>
+          <button class="xpbtn" style="width:100%;margin-top:4px">Auto-drop…</button>
+          <button class="xpbtn" style="width:100%;margin-top:4px">Fairness…</button>
+        </div>
+        <div class="xpfelt" style="padding:6px">
+          <svg class="board" width="100%" viewBox="0 0 360 250" id="board2"></svg>
+          <div class="slots" id="slots2"></div>
+          <div class="history" id="hist2"></div>
+        </div>
+      </div>
+      <div class="xpstatus"><span>Last: 3.4× · +240</span><span>Nonce 41</span><span>Hash 9f3c…e1</span></div>
+    </div>
+  </div>
+</div>
+
+<script>
+// Real high-risk 16-row multipliers from the engine at 1 % edge.
+const M = [310, 89.8, 27.9, 9.33, 3.4, 1.36, 0.61, 0.32, 0.2248, 0.32, 0.61, 1.36, 3.4, 9.33, 27.9, 89.8, 310];
+const color = (m) => m >= 20 ? "#ff3b3b" : m >= 3 ? "#ff9a1f" : m >= 1 ? "#ffd400" : "#9ee06b";
+function board(id, glossy) {
+  const svg = document.getElementById(id);
+  let s = "";
+  for (let r = 0; r < 16; r++) for (let i = 0; i <= r + 2; i++) {
+    const x = 180 + (i - (r + 2) / 2) * 20, y = 10 + r * 14.5;
+    s += glossy ? `<circle cx="${x}" cy="${y}" r="3" fill="url(#g)"/>` : `<rect x="${x-2}" y="${y-2}" width="4" height="4" fill="#fff" stroke="#000" stroke-width=".5"/>`;
+  }
+  // a ball mid-drop, with its trail
+  const trail = [[180,0],[190,14],[180,29],[190,43],[200,58],[210,72],[200,87],[210,101],[220,116]];
+  s += `<polyline points="${trail.map(p=>p.join(",")).join(" ")}" fill="none" stroke="#ffd400" stroke-dasharray="2 2" opacity=".7"/>`;
+  s += glossy ? `<circle cx="220" cy="116" r="6" fill="url(#b)"/>` : `<rect x="215" y="111" width="10" height="10" fill="#ff2020" stroke="#000"/>`;
+  svg.innerHTML = `<defs><radialGradient id="g" cx=".3" cy=".3"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#9aa"/></radialGradient>
+    <radialGradient id="b" cx=".3" cy=".3"><stop offset="0" stop-color="#fff6b0"/><stop offset=".5" stop-color="#ff3030"/><stop offset="1" stop-color="#700"/></radialGradient></defs>` + s;
+}
+function slots(id, glossy) {
+  document.getElementById(id).innerHTML = M.map((m) => `<div style="background:${glossy ? `linear-gradient(#fff8, ${color(m)})` : color(m)};${glossy ? "" : "border:1px solid #000"}">${m < 1 ? m.toFixed(1) : m >= 100 ? Math.round(m) : m}×</div>`).join("");
+}
+function hist(id) {
+  document.getElementById(id).innerHTML = [0.61, 3.4, 0.32, 1.36, 9.33, 0.22, 0.61].map((m) => `<span style="background:${color(m)}">${m}×</span>`).join("");
+}
+board("board1", false); board("board2", true);
+slots("slots1", false); slots("slots2", true);
+hist("hist1"); hist("hist2");
+for (const id of ["mini1", "mini2"]) {
+  let s = ""; for (let r = 0; r < 4; r++) for (let i = 0; i <= r + 1; i++) s += `<circle cx="${24 + (i - (r+1)/2) * 9}" cy="${5 + r * 8}" r="1.8" fill="#333"/>`;
+  document.getElementById(id).innerHTML = s + `<circle cx="28" cy="20" r="3.5" fill="#e22"/>` + [0,1,2,3,4,5].map(i=>`<rect x="${4+i*7}" y="35" width="6" height="4" fill="${["#ff3b3b","#ff9a1f","#9ee06b","#9ee06b","#ff9a1f","#ff3b3b"][i]}"/>`).join("");
+}
+</script>
+</body>
+</html>
