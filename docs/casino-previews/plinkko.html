@@ -1,0 +1,68 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Plinkko preview</title><link rel="stylesheet" href="kit.css">
+<style>
+body{padding:20px 20px 50px}
+.wrap{display:flex;gap:20px;align-items:flex-start}
+.game{width:760px}
+.board{margin:8px;border:2px solid;border-color:#808080 #fff #fff #808080;background:radial-gradient(ellipse at 50% 35%,#2d2d8a,var(--navy) 70%);height:430px;position:relative}
+.board .led{position:absolute;left:12px;top:10px;font-size:15px;color:#3f3;text-shadow:0 0 5px #0f0;letter-spacing:1px}
+.slots{position:absolute;left:0;right:0;bottom:14px;display:flex;justify-content:center;gap:4px}
+.slots div{width:56px;padding:6px 0;text-align:center;font:bold 13px Tahoma;color:#000;border-radius:3px;box-shadow:inset 0 -3px #0003}
+.below{display:grid;grid-template-columns:1fr 230px;gap:12px;padding:0 8px 8px}
+.row{display:grid;grid-template-columns:92px 1fr;align-items:center;gap:6px;margin:5px 0;font-size:12px}
+.row input,.row select{height:23px;border:1px solid var(--field);font:12px Tahoma;padding:0 4px;width:100%}
+.recent span{display:inline-block;padding:1px 5px;margin:0 2px;font:bold 11px Tahoma;border-radius:2px;color:#000}
+.status{display:flex;border-top:1px solid var(--divider)}.status div{padding:4px 8px;border-right:1px solid var(--divider)}.status div:first-child{flex:1}
+.side{width:420px;display:flex;flex-direction:column;gap:18px}
+.dlg .in{padding:10px 12px;font-size:12px}
+.mono{font:11px "Courier New";background:#fff;border:1px solid var(--field);padding:3px 5px;word-break:break-all}
+.balloon{background:var(--tip);border:1px solid #000;border-radius:8px;padding:8px 10px;font-size:12px;box-shadow:2px 2px 4px #0004}
+.vol{width:150px;margin-left:auto;padding:8px;text-align:center}
+.mixer{display:flex;gap:16px;justify-content:center;padding:10px}.mixer div{text-align:center;font-size:11px}
+input[type=range].v{writing-mode:vertical-lr;direction:rtl;height:90px}
+</style></head><body>
+<div class="wrap">
+<div class="win game"><div class="tb"><span style="color:var(--gold)">⁘</span><span class="t">Plinkko — Polfwack Casino</span><span class="cap">_</span><span class="cap">□</span><span class="cap x">×</span></div>
+ <div class="menu"><span>Game</span><span>Options</span><span>History</span><span>Fairness</span><span>Help</span></div>
+ <div class="board"><svg id="pegs" width="100%" height="100%" viewBox="0 0 740 426"></svg><div class="led">LAST: 2.36x (+136)</div><div class="slots" id="slots"></div></div>
+ <div class="below">
+  <fieldset class="group"><legend>Bet Settings</legend>
+   <div class="row">Bet amount:<div style="display:flex;gap:4px"><input value="100"><button class="btn">½</button><button class="btn">2×</button><button class="btn">Max</button></div></div>
+   <div class="row">Risk:<select><option>Medium</option></select></div>
+   <div class="row">Rows:<select><option>10</option></select></div>
+  </fieldset>
+  <div><button class="go" style="width:100%;height:48px;font-size:20px">Drop Ball!</button>
+   <fieldset class="group" style="margin-top:8px;padding:6px 8px"><legend>Auto-drop</legend>
+    <label><input type="checkbox"> Drop <input value="25" style="width:40px"> balls</label><br>
+    <label style="font-size:11px">Stop if down <input value="1000" style="width:50px"></label><br>
+    <label style="font-size:11px">Stop if up <input value="2500" style="width:58px"></label></fieldset>
+   <div class="recent" style="margin-top:6px">Recent: <span style="background:#ffd700">1.01x</span><span style="background:#ff7a00">2.36x</span><span style="background:#ffe96b">0.58x</span><span style="background:#ff2a2a;color:#fff">27.7x!</span></div></div>
+ </div>
+ <div class="status"><div>2 balls in play…</div><div>Balance: <b>4,900</b></div><div>Max win: 27.7×</div><div>Fair ✔ nonce 41</div></div>
+</div>
+<div class="side">
+ <div class="win dlg"><div class="tb"><span class="t">Provably Fair</span><span class="cap x">×</span></div><div class="in">
+  <p style="margin:0 0 6px">Every drop comes from these seeds. Change seeds to reveal the old server seed and check any drop.</p>
+  <div class="row">Server hash:<div class="mono">9f3c4ad1…7be2e1</div></div>
+  <div class="row">Client seed:<input value="my-lucky-seed"></div>
+  <div class="row">Next nonce:<b>41</b></div>
+  <div style="display:flex;gap:6px;justify-content:flex-end;margin-top:8px"><button class="btn">Verify a Drop…</button><button class="btn">Change Seeds</button><button class="btn">Close</button></div></div></div>
+ <div class="win dlg"><div class="tb"><span class="t">Bet History</span><span class="cap x">×</span></div>
+  <table style="width:100%;border-collapse:collapse;background:#fff;font-size:11px"><tr style="background:var(--beige)"><th align=left>Time</th><th>Bet</th><th>Rows · Risk</th><th>Pays</th><th align=right>Net</th><th></th></tr>
+  <tr><td>12:04:31</td><td align=center>100</td><td align=center>10 · Medium</td><td align=center>2.36×</td><td align=right style="color:var(--go)">+136</td><td><a>Verify</a></td></tr>
+  <tr><td>12:04:29</td><td align=center>100</td><td align=center>10 · Medium</td><td align=center>0.58×</td><td align=right style="color:var(--red)">−42</td><td><a>Verify</a></td></tr></table></div>
+ <div class="balloon"><b>ⓘ Auto-drop stopped</b><br>You reached your +2,500 win limit after 18 balls.</div>
+ <div style="display:flex;gap:12px;align-items:flex-end">
+  <div class="win" style="flex:1"><div class="tb" style="height:26px;font-size:12px"><span class="t">Volume Mixer</span><span class="cap x">×</span></div>
+   <div class="mixer"><div>Master<br><input class="v" type="range"></div><div>System<br><input class="v" type="range"></div><div>PolfwackTV<br><input class="v" type="range"></div><div>Casino<br><input class="v" type="range"></div></div></div>
+  <div class="win vol"><div style="font-weight:bold">Volume</div><input class="v" type="range"><br><label><input type="checkbox"> Mute</label><br><a>Mixer…</a></div>
+ </div>
+</div></div>
+<div class="taskbar"><div class="start">lobby</div><div class="task">♠ Lobby</div><div class="task on">⁘ Plinkko</div><div class="tray">🔊 Chips: 4,900 · 12:15 AM</div></div>
+<script>
+const M=[27.7,7.15,2.36,1.01,0.58,0.46,0.58,1.01,2.36,7.15,27.7];
+const c=m=>m>=10?"#ff2a2a":m>=2?"#ff7a00":m>=1?"#ffd700":m>=0.5?"#ffe96b":"#fff27a";
+document.getElementById("slots").innerHTML=M.map(m=>`<div style="background:${c(m)};${m>=10?"color:#fff":""}">${m}x</div>`).join("");
+let s="";for(let r=0;r<10;r++)for(let i=0;i<=r+2;i++)s+=`<circle cx="${370+(i-(r+2)/2)*60}" cy="${30+r*33}" r="5" fill="#fff"/>`;
+s+=`<polyline points="370,0 400,30 370,63 400,96 430,129 400,162" fill="none" stroke="#ffd700" stroke-dasharray="4 5" opacity=".8"/><circle cx="400" cy="162" r="10" fill="#ffd700" stroke="#a07a00"/><circle cx="310" cy="96" r="10" fill="#ffd700" stroke="#a07a00"/>`;
+document.getElementById("pegs").innerHTML=s;
+</script></body></html>

@@ -1,0 +1,96 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Lobby preview</title><link rel="stylesheet" href="kit.css">
+<style>
+.page{width:980px;margin:18px auto 50px}
+.hdr .body{height:150px;display:flex;align-items:center;gap:18px;padding:0 20px;background:linear-gradient(90deg,var(--felt),var(--felt-light) 60%,var(--felt));border-bottom:3px solid var(--gold)}
+.pchip{width:84px;height:84px;border-radius:50%;background:var(--red);border:9px dashed #fff;box-shadow:0 0 0 4px var(--gold),inset 0 0 0 6px var(--red);display:grid;place-items:center}
+.pchip b{width:44px;height:44px;border-radius:50%;background:#fff;color:var(--red);display:grid;place-items:center;font:900 26px "Arial Black"}
+.logo{font:900 46px/1 "Arial Black";color:var(--gold);text-shadow:2px 2px 0 var(--red),4px 4px 0 #000}
+.logo2{font:italic 900 24px "Arial Black";color:#fff;letter-spacing:14px}
+.logo2 i{font-style:normal;letter-spacing:0;font-size:18px}
+.tag{color:#e8f5e8;font-size:12px;margin-top:4px}
+.member{margin-left:auto;width:300px;align-self:center}
+.member .in{padding:10px;display:grid;grid-template-columns:48px 1fr;gap:4px 10px;align-items:center}
+.ava{width:48px;height:48px;border:1px solid var(--field);background:#7289da;display:grid;place-items:center;color:#fff;font:bold 22px Tahoma;grid-row:span 2}
+.nav{display:flex;margin-top:10px;border-radius:6px;overflow:hidden;background:linear-gradient(#3c81f3,#1941a5);border:1px solid #0b2a8a}
+.nav a{padding:8px 18px;color:#fff;font:bold 13px "Trebuchet MS";text-decoration:none;border-right:1px solid #0b2a8a}
+.nav a.on{color:var(--gold);background:#0f2f86}
+.ticker{margin-top:10px;background:#000;color:var(--gold);font:bold 13px "Courier New";padding:7px 10px;white-space:nowrap;overflow:hidden;border:2px solid #555}
+.cols{display:grid;grid-template-columns:200px 1fr 200px;gap:12px;margin-top:12px}
+.tp{background:linear-gradient(#7aa1e6,#6383d9);border-radius:6px;padding:10px}
+.tps{background:var(--pane);border-radius:4px;margin-bottom:10px;overflow:hidden}
+.tps h5{margin:0;padding:6px 10px;color:var(--link);font:bold 13px "Trebuchet MS";background:linear-gradient(90deg,#fff,#c6d3f7)}
+.tps ul{margin:0;padding:6px 10px 8px 22px;list-style:"‣  ";color:var(--link)}.tps li{margin:3px 0;font-size:12px}
+.tps .d{padding:6px 10px;font-size:12px;line-height:1.6}
+.feature .body{background:linear-gradient(135deg,#2a0f5a,#5a1f86);padding:14px 18px;color:#fff;display:grid;grid-template-columns:1fr auto;gap:8px 16px;align-items:center}
+.feature .lbl{color:var(--gold);font:bold 13px Verdana;letter-spacing:3px;grid-column:span 2}
+.room .bar{display:flex;justify-content:space-between;padding:5px 10px;border-bottom:1px solid var(--divider)}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;padding:10px}
+.tile{background:#fff;border:1px solid var(--field);position:relative}
+.tile .art{height:84px;display:grid;place-items:center;position:relative}
+.tile .badge{position:absolute;top:6px;right:6px}
+.tile h6{margin:6px 8px 2px;color:var(--link);font:bold 14px "Trebuchet MS"}
+.tile p{margin:0 8px;height:30px;font-size:11px;color:#333}
+.tile .go{width:calc(100% - 16px);margin:6px 8px 8px;height:24px}
+.tile.soon .art{filter:grayscale(.7) brightness(.8)}
+.room .foot{display:flex;justify-content:space-between;padding:4px 10px;border-top:1px solid var(--divider)}
+table{width:100%;border-collapse:collapse;font-size:11px;background:#fff}td,th{padding:4px 6px;border-bottom:1px solid #e3e3e3;text-align:left}th{background:var(--beige)}td.n{text-align:right;color:#0a6a0a;font-weight:bold}
+.counter{background:#000;border:2px solid #555;padding:8px;text-align:center;color:#3f3;font:12px "Courier New"}
+.counter span{display:inline-block;width:16px;background:#fff;color:#000;font:bold 14px "Courier New";margin:4px 1px;border:1px solid #888}
+.b88{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:10px}.b88 div{height:31px;display:grid;place-items:center;text-align:center;font:bold 9px Verdana;border:2px solid}
+.uc{margin-top:12px;padding:8px;text-align:center;font:bold 14px Tahoma;background:repeating-linear-gradient(45deg,#000 0 12px,var(--gold) 12px 24px);}
+.uc span{background:var(--gold);padding:2px 10px}
+.foot2{text-align:center;color:#fff;margin-top:12px;font-size:12px;text-shadow:1px 1px #000}.foot2 a{color:#fff}
+</style></head><body><div class="page">
+<div class="win hdr"><div class="tb"><span style="color:#fff">◉</span><span class="t">Polfwack Casino — Welcome, Polfwacker!</span><span class="cap">_</span><span class="cap">□</span><span class="cap x">×</span></div>
+ <div class="body"><div class="pchip"><b>P</b></div>
+  <div><div class="logo">POLFWACK</div><div class="logo2">CASINO <i>♠<span style="color:#f33">♥♦</span>♣</i></div><div class="tag">Est. 2003 · The hottest virtual casino on the Information Superhighway!</div></div>
+  <div class="win member"><div class="tb" style="height:26px;font-size:12px"><span class="t">Member</span></div>
+   <div class="in"><div class="ava">P</div><div><b style="font-size:13px">Polfwacker</b><br><span style="color:#555">Signed in with Discord</span></div>
+    <div style="font-size:12px">Chips: <b style="color:var(--go)">12,450</b></div>
+    <div style="grid-column:span 2;display:flex;gap:6px;justify-content:flex-end"><button class="btn">My Bets</button><button class="btn">Log Off</button></div></div></div>
+ </div></div>
+<nav class="nav"><a class="on">Lobby</a><a>Games</a><a>Leaderboard</a><a>My Bets</a><a>Provably Fair</a><a>Help</a></nav>
+<div class="ticker">★ WELCOME TO POLFWACK CASINO ★ NEW GAME: PLINKKO — UP TO 310× ★ EVERY DROP IS PROVABLY FAIR ★ TEST CHIPS UNTIL THE JANUARY SEASON ★</div>
+<div class="cols">
+ <div class="tp">
+  <div class="tps"><h5>Casino Tasks</h5><ul><li>View my bet history</li><li>Verify a drop</li><li>Change my client seed</li><li>Sound &amp; volume</li></ul></div>
+  <div class="tps"><h5>Other Places</h5><ul><li>PolfwackTV</li><li>PolfIM Messenger</li><li>Leaderboard</li><li>House rules</li></ul></div>
+  <div class="tps"><h5>Details</h5><div class="d"><b style="font-size:13px">Polfwacker</b><br>Chips: <b style="color:var(--go)">12,450</b><br>Drops today: <b>214</b><br>Best win: <b>89.8×</b></div></div>
+ </div>
+ <div>
+  <div class="win feature"><div class="tb"><span class="t">Top Drop Today!!!</span><span class="badge hot">HOT!</span><span class="cap x">×</span></div>
+   <div class="body"><div class="lbl">BIGGEST PLINKKO WIN TODAY</div><div class="led" style="font-size:40px;padding:4px 16px">8,980</div>
+    <button class="go" style="height:40px;padding:0 24px;font-size:18px">Play Plinkko Now! »</button>
+    <div style="grid-column:span 2">Polfwacker hit 89.8× on 16 rows, high risk. Your turn!</div></div></div>
+  <div class="win room" style="margin-top:12px"><div class="tb"><span class="t">Game Room</span><span class="cap">_</span><span class="cap">□</span><span class="cap x">×</span></div>
+   <div class="bar"><span>View: <a>Large Icons</a> | <a>Details</a></span><span>Sort by: <b>Most Popular</b></span></div>
+   <div class="tiles" id="tiles"></div>
+   <div class="foot"><span>8 object(s)</span><span>More games coming soon!</span></div></div>
+  <div class="uc"><span>⚠ This site is ALWAYS under construction! New games added every month. ⚠</span></div>
+ </div>
+ <div>
+  <div class="win"><div class="tb" style="height:26px;font-size:12px"><span class="t">Top Winners Today</span></div>
+   <table><tr><th>Player</th><th>Game</th><th style="text-align:right">Won</th></tr>
+   <tr><td><a>Polfwacker</a></td><td>Plinkko</td><td class="n">8,980</td></tr><tr><td><a>Sk8rGrl_04</a></td><td>Plinkko</td><td class="n">1,395</td></tr><tr><td><a>LuckyLarry</a></td><td>Plinkko</td><td class="n">466</td></tr></table></div>
+  <div class="win" style="margin-top:12px"><div class="tb" style="height:26px;font-size:12px"><span class="t">Who's Online</span></div>
+   <div style="padding:8px;font-size:12px"><span style="color:var(--go)">●</span> <b>6</b> players · <b>1</b> admin<br><span style="color:#444">Polfwacker, Sk8rGrl_04, LuckyLarry and 3 more…</span></div></div>
+  <div class="counter" style="margin-top:12px">You are player number<br><span>0</span><span>0</span><span>0</span><span>1</span><span>3</span><span>3</span><span style="background:var(--red);color:#fff">7</span><br>since 12/12/2026</div>
+  <div class="b88"><div style="background:#000;color:var(--gold);border-color:var(--gold)">POLFWACKTV<br>NOW SHOWING »</div><div style="background:#fff;color:var(--navy);border-color:var(--field)">BEST VIEWED<br>1024×768</div>
+   <div style="background:var(--felt);color:#fff;border-color:var(--gold)">100% PLAY<br>MONEY</div><div style="background:var(--navy);color:#fff;border-color:var(--title-light)">PROVABLY<br>FAIR ✔</div></div>
+ </div>
+</div>
+<div class="foot2"><a>Privacy</a> · <a>House Rules</a> · <a>Responsible Play</a> · <a>Provably Fair</a><br>© 2003–2026 Polfwack Casino. All chips are play money and have no cash value. For entertainment only.</div>
+</div>
+<div class="taskbar"><div class="start">lobby</div><div class="task">● Plinkko</div><div class="tray">🔊 Chips: 12,450 · 12:15 AM</div></div>
+<script>
+const T=[["Plinkko","Drop the chip, watch it bounce. Up to 310×!","new",plinko()],["Blackjack","Beat the dealer to 21. Blackjack pays 3:2.","",cards()],["Hi-Lo","Higher or lower? Build a streak, cash out anytime.","",hilo()],
+["Polfwack Slots","3 reels, 5 lines.","",slots()],["Roulette","Single-zero European wheel.","",wheel()],["Video Poker","Jacks or Better.","",'<div style="color:var(--gold);font:bold 13px Verdana">ROYAL FLUSH</div>'],
+["Crash","Cash out before it crashes!","",'<svg width="120" height="60"><path d="M10 55 Q80 55 110 8" stroke="#ffd700" stroke-width="3" fill="none"/><text x="50" y="30" fill="#fff" font: bold font-size="16" font-weight="bold">4.20x</text></svg>'],["Keno","Pick up to 10 numbers.","",'<div style="color:#fff;font:bold 22px Tahoma">● ● ⑰ ●<br>㊷ ● ● ●</div>']];
+const bg=i=>i%2? "var(--felt)":"var(--navy)";
+document.getElementById("tiles").innerHTML=T.map(([n,d,b,art],i)=>`<div class="tile ${i?"soon":""}"><div class="art" style="background:${bg(i)}">${art}${b?'<span class="badge new">NEW!</span>':""}</div><h6>${n}</h6><p>${d}</p><button class="go" ${i?"disabled":""}>${i?"Coming Soon":"Play Now!"}</button></div>`).join("");
+function plinko(){let s="";for(let r=0;r<4;r++)for(let i=0;i<=r;i++)s+=`<circle cx="${60+(i-r/2)*14}" cy="${12+r*12}" r="2.5" fill="#fff"/>`;return `<svg width="120" height="80">${s}<circle cx="67" cy="30" r="4" fill="#ffd700"/>${["#ff2a2a","#ff7a00","#ffd700","#ffd700","#ff7a00","#ff2a2a"].map((c,i)=>`<rect x="${22+i*13}" y="62" width="11" height="8" fill="${c}"/>`).join("")}</svg>`}
+function cards(){return '<div style="display:flex"><div style="width:34px;height:48px;background:#fff;border-radius:3px;transform:rotate(-10deg);font:bold 14px Georgia;padding:2px">A♠</div><div style="width:34px;height:48px;background:#fff;border-radius:3px;transform:rotate(8deg);font:bold 14px Georgia;color:#c00;padding:2px">K♥</div></div>'}
+function hilo(){return '<div style="display:flex;align-items:center;gap:6px"><span style="color:#3f3;font-size:22px">▲</span><div style="width:30px;height:44px;background:#fff;border-radius:3px;font:bold 15px Georgia;color:#c00;padding:2px">7♦</div><span style="color:#f33;font-size:22px">▼</span></div>'}
+function slots(){return '<div style="border:3px solid var(--gold);background:#000;padding:2px;display:flex;gap:2px">'+"777".split("").map(x=>`<span style="background:#fff;color:#c00;font:bold 22px Arial Black;padding:0 4px">${x}</span>`).join("")+'</div>'}
+function wheel(){return '<div style="width:60px;height:60px;border-radius:50%;background:repeating-conic-gradient(#c00 0 10deg,#111 10deg 20deg);display:grid;place-items:center"><div style="width:30px;height:30px;border-radius:50%;background:#b8860b"></div></div>'}
+</script></body></html>

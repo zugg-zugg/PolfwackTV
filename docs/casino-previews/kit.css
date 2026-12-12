@@ -1,0 +1,33 @@
+/* Polfwack Casino tokens, from the UI kit sheet. Everything here is drawn with CSS. */
+:root{--win:#0054E3;--title-light:#3D95FF;--nav:#1941A5;--beige:#ECE9D8;--divider:#ACA899;--field:#7F9DB9;--pane:#D6DFF7;--link:#215DC6;
+--felt:#0B6623;--felt-light:#1F9A45;--go:#2F962F;--gold:#FFD700;--red:#CC0000;--led:#FF2A2A;--navy:#1A1A5E;--tip:#FFFFE1}
+*{box-sizing:border-box}
+body{margin:0;font:11px Tahoma,Verdana,sans-serif;color:#000;min-height:100vh;
+ background:radial-gradient(140% 60% at 30% 108%,#5fb336 0 38%,transparent 38.3%),radial-gradient(120% 50% at 90% 112%,#4fa52a 0 40%,transparent 40.3%),linear-gradient(#245edb,#5b8fe8 55%,#a9c8f2 80%,#62b33a 80.2%)}
+a{color:var(--link)}
+.win{background:var(--beige);border:3px solid var(--win);border-top:0;border-radius:8px 8px 0 0;box-shadow:3px 4px 10px #0005}
+.tb{height:30px;margin:0 -3px;border-radius:8px 8px 0 0;display:flex;align-items:center;gap:6px;padding:0 6px;color:#fff;font:bold 13px "Trebuchet MS";text-shadow:1px 1px #0b2a8a;
+ background:linear-gradient(#3d95ff,#0058ee 12%,#0054e3 50%,#0a62f0 88%,#003dd7)}
+.tb .t{flex:1}
+.cap{width:21px;height:21px;border:1px solid #fff;border-radius:3px;background:linear-gradient(#5aa0ff,#1c5ee0);color:#fff;font:bold 11px/19px Tahoma;text-align:center}
+.cap.x{background:linear-gradient(#e88a6a,#c33f18)}
+.menu{display:flex;gap:18px;padding:4px 10px;border-bottom:1px solid var(--divider);font-size:12px}
+.menu span::first-letter{text-decoration:underline}
+.btn{height:23px;padding:0 12px;border:1px solid #003C74;border-radius:3px;background:linear-gradient(#fff,#ece9d8 85%,#d6d0bc);font:11px Tahoma}
+.btn:disabled{color:#aca899;border-color:#c9c7ba}
+.go{border:1px solid #1d6612;border-radius:3px;color:#fff;font:bold 13px Tahoma;text-shadow:1px 1px #165a10;background:linear-gradient(#8fe07a,#4cb83a 45%,#2f962f 55%,#26801f)}
+.go:disabled{filter:grayscale(1);opacity:.55}
+.panel{border:1px solid #003C74;border-radius:4px;overflow:hidden;background:var(--beige)}
+.panel>h4{margin:0;padding:5px 8px;color:#fff;font:bold 13px "Trebuchet MS";background:linear-gradient(#3d95ff,#0054e3)}
+.led{background:#000;color:var(--led);font:bold 22px "Courier New",monospace;padding:2px 8px;border:2px solid;border-color:#404040 #ccc #ccc #404040;letter-spacing:2px;text-shadow:0 0 6px #f00}
+.badge{display:inline-block;padding:1px 6px;font:bold 11px Tahoma;transform:rotate(-6deg);border:1px solid}
+.hot{background:var(--gold);color:var(--red);border-color:var(--red)}
+.new{background:#2fc42f;color:#fff;border-color:#0a6a0a}
+.group{border:1px solid #d0d0bf;border-radius:4px;padding:8px 10px;margin:0;position:relative}
+.group legend{color:var(--link);padding:0 4px;font-size:12px}
+.taskbar{position:fixed;left:0;right:0;bottom:0;height:32px;display:flex;align-items:center;gap:4px;background:linear-gradient(#3168d5,#245edb 10%,#1941a5)}
+.start{height:100%;padding:0 18px 0 12px;border-radius:0 12px 12px 0;color:#fff;font:italic bold 18px "Trebuchet MS";text-shadow:1px 1px #1a4a10;background:linear-gradient(#5fb336,#3c8c22)}
+.task{height:24px;padding:0 12px;border-radius:3px;color:#fff;background:linear-gradient(#3c81f3,#1f5ee0);border:1px solid #0b3aa0;display:flex;align-items:center;font-size:11px}
+.task.on{background:linear-gradient(#1941a5,#2a5ad8);box-shadow:inset 1px 1px 2px #0008}
+.tray{margin-left:auto;height:100%;display:flex;align-items:center;gap:10px;padding:0 10px;color:#fff;background:linear-gradient(#0f8de8,#0b64c8);border-left:1px solid #0a3a9a}
+.chip{width:34px;height:34px;border-radius:50%;display:inline-grid;place-items:center;color:#fff;font:bold 10px Tahoma;border:4px dashed #fff;box-shadow:0 0 0 2px var(--c) inset,0 0 0 1px #0004;background:var(--c)}
