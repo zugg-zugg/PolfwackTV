@@ -95,9 +95,12 @@ body {
   color: #000;
   background: #000;
   -webkit-font-smoothing: auto;
-  user-select: none;
 }
 button, input, select { font: inherit; }
+/* Text can be selected anywhere, like a web page. These parts act like the
+   desktop instead: they are dragged, double-clicked or pressed. */
+button, .titlebar, .taskbar, .icons, .start-menu, .nav-menubar, .nav-toolbar,
+.im-buddy, .im-group, .login .user { user-select: none; }
 img { -webkit-user-drag: none; }
 [hidden] { display: none !important; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
